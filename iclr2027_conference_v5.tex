@@ -289,6 +289,13 @@ Our headline rows are best-seed; multi-seed statistics for the configurations th
 
 The corruption in masked-diffusion fine-tuning is a lesson plan drawn at random. We proposed measuring, rather than guessing, the two quantities a good lesson needs---which tokens are worth teaching, and what context teaches them---and showed that a submodular objective built from those measurements, paired with a provably fair allocation of the step's gradient, outperforms confidence-, entropy- and position-based curricula across three base models and two corpora. The one quantity we did not manage to improve is how much context to reveal: a Lagrangian constraint on measured difficulty, marginal-priced stopping, and fixed caps all fail to beat simply drawing the budget as the baseline does. We report that as a finding. What the evidence supports is narrower and, we think, more useful than the thesis we set out with: locate the zone, scaffold it, and grade by progress.
 
+
+\subsubsection*{Reproducibility statement}
+All training and evaluation code, the two diagnostic protocols, fitted curves, per-run diagnostics, and job scripts will be released. Every experiment in this paper specifies its seed, checkpoint policy, and evaluation temperature explicitly.
+
+\bibliography{iclr2027_conference}
+\bibliographystyle{iclr2027_conference}
+
 \appendix
 
 \section{Extended related work}

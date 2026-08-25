@@ -371,6 +371,13 @@ The negative result matters as much as the positive one. We spent considerable e
 
 Two directions follow naturally. The learnability peak sits at a confidence far below the level that classical curriculum work would predict, and we have no theory for why, only a stable measurement across model families. And the attention pathology we found on the autoregressively initialized backbone suggests that corruption design and the interpretability of attention in diffusion models are more entangled than either literature currently assumes. We release the measurement protocols, which cost about three GPU-minutes per model, in the hope that both questions become easy for others to ask.
 
+
+\subsubsection*{Reproducibility statement}
+All training and evaluation code, the two diagnostic protocols, fitted curves, per-run diagnostics, and job scripts will be released. Every experiment in this paper specifies its seed, checkpoint policy, and evaluation temperature explicitly.
+
+\bibliography{iclr2027_conference}
+\bibliographystyle{iclr2027_conference}
+
 \appendix
 
 \section{Extended related work}
