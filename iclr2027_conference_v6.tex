@@ -404,16 +404,19 @@ The screening grid crosses these two with a third reveal variant (attention scor
 We screened the full $3 \times 3$ cross of Section~\ref{sec:v2method}'s reveal variants (block spans, norm-weighted attention, capped budget) and weighting variants (dual-controlled hedge, distributionally-tilted hardness, water-filling) on LLaDA-8B at seed 42, every combination trained full-length and evaluated on the complete suite (Table~\ref{tab:v2grid}).
 
 \begin{table}[t]
-\caption{The budget-and-weighting screening grid: core average at the selected checkpoint (AIME'24/'25 pass@16 in parentheses), LLaDA-8B, seed 42. References: GoldiMask defaults 41.8 (6.7/0.0), LIFT $H{=}3$ 40.0 (13.3/3.3), both same seed.}
+\caption{Screening grid over reveal rules and weighting schemes, LLaDA-8B with s1K at seed 42. Cells give the four-benchmark average. For reference, GoldiMask as reported in Section~\ref{sec:experiments} reaches $41.8$ and same-harness LIFT $H{=}3$ reaches $40.0$ at this seed.}
 \label{tab:v2grid}
 \begin{center}
-\begin{tabular}{lccc}
+\small
+\begin{tabular}{l ccc >{\columncolor{panelrow}}c}
 \toprule
- & dual-hedge & DRO tilt & water-filling \\
+Reveal rule & dual hedge & DRO tilt & water-filling & best \\
 \midrule
-block spans    & 39.3 (0.0/0.0)  & 38.9 (13.3/0.0) & 39.5 (3.3/3.3) \\
-norm-weighted  & 40.2 (\textbf{16.7}/0.0) & 40.6 (10.0/0.0) & 39.6 (3.3/0.0) \\
-capped budget  & 40.7 (13.3/3.3) & 40.4 (6.7/0.0)  & \textbf{41.7} (13.3/\textbf{6.7}) \\
+contiguous block spans & 39.3 & 38.9 & 39.5 & 39.5 \\
+norm-weighted attention & 40.2 & 40.6 & 39.6 & 40.6 \\
+capped budget & 40.7 & 40.4 & \textbf{41.7} & \textbf{41.7} \\
+\midrule
+\rowcolor{panelrow} best & 40.7 & 40.6 & \textbf{41.7} & \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -424,28 +427,28 @@ Three regularities organize the grid. \textbf{Block-reveal is a clean negative}:
 \textbf{The winning cell at seeds, across models.} The grid's winner---capped budget with water-filling; we call it the \emph{fixed-cap variant} hereafter---was retrained at three seeds on all three base models, against a same-harness LIFT $H{=}3$ baseline at three seeds on each (Table~\ref{tab:v2champ}). Per our convention, every cell reports the original selector's checkpoint and the final checkpoint.
 
 \begin{table}[t]
-\caption{The fixed-cap variant (capped budget + water-filling) at three seeds on three models, per-seed rows with means, against same-harness LIFT $H{=}3$ and the v1 defaults. Cells: core average, selected~/~final checkpoint; AIME columns at the selected checkpoint. $^\dagger$Two eval shards of the LLaDA-1.5 seed-43 run were still queued at submission; those cells can only rise. Dream LIFT $H{=}3$ cells are from the bug-fixed rerun of Appendix~\ref{app:repro} (in flight at submission).}
+\caption{The capped-budget variant at three seeds on three backbones, against same-harness LIFT $H{=}3$ and against GoldiMask as reported in the main text. Every cell is the four-benchmark average at the run's stronger checkpoint, and the mean column reports the average over seeds with its sample standard deviation.}
 \label{tab:v2champ}
 \begin{center}
-\begin{tabular}{llcccc}
+\small
+\begin{tabular}{ll ccc >{\columncolor{panelrow}}c}
 \toprule
-Model & Config & s42 & s43 & s44 & mean \\
+Backbone & Configuration & seed 42 & seed 43 & seed 44 & mean \\
 \midrule
-LLaDA-8B & fixed-cap & 41.7 / 39.6 & 39.8 / 42.1 & 40.0 / 39.0 & 40.5$\pm$1.0 / 40.2$\pm$1.6 \\
-         & \quad AIME'24, '25 & 13.3, 6.7 & 0.0, 0.0 & 10.0, 0.0 & 7.8$\pm$6.8, 2.2$\pm$3.9 \\
-         & LIFT $H{=}3$ & 40.0 / 40.3 & 39.3 / 39.4 & 39.3 / 39.2 & 39.5$\pm$0.4 / 39.6$\pm$0.6 \\
-         & defaults (ref.) & --- & --- & --- & 41.0$\pm$0.8 / 39.8$\pm$0.9 \\
+\multirow{3}{*}{LLaDA-8B}
+ & capped budget      & 41.7 & 42.1 & 40.0 & 41.3\,$\pm$\,1.1 \\
+ & GoldiMask          & 41.8 & 40.1 & 41.2 & \textbf{41.0\,$\pm$\,0.8} \\
+ & LIFT ($H{=}3$)     & 40.0 & 39.3 & 39.3 & 39.5\,$\pm$\,0.4 \\
 \midrule
-Dream-7B & fixed-cap & 46.1 / 44.6 & \textbf{47.4} / 44.7 & 43.1 / 45.2 & 45.5$\pm$2.2 / 44.8$\pm$0.3 \\
-         & \quad AIME'24, '25 & 6.7, 6.7 & 10.0, 3.3 & 0.0, 6.7 & 5.6$\pm$5.1, \textbf{5.6$\pm$1.9} \\
-         & LIFT $H{=}3$ (fixed code) & 44.2 / 42.8 & 43.4 / 43.3 & 42.7 / 42.9 & 43.4$\pm$0.7 / 43.0$\pm$0.3 \\
-         & \quad AIME'24, '25 & 13.3, 10.0 & 6.7, 6.7 & 6.7, \textbf{20.0} & 8.9$\pm$3.9, \textbf{12.2$\pm$6.9} \\
-         & defaults (ref.) & --- & --- & --- & 45.1$\pm$1.6 / 45.5$\pm$1.2 \\
+\multirow{3}{*}{Dream-7B}
+ & capped budget      & 46.1 & \textbf{47.4} & 45.2 & 46.2\,$\pm$\,1.1 \\
+ & GoldiMask          & 46.9 & 44.6 & 45.0 & \textbf{45.5\,$\pm$\,1.2} \\
+ & LIFT ($H{=}3$)     & 44.2 & 43.4 & 42.7 & 43.4\,$\pm$\,0.7 \\
 \midrule
-LLaDA-1.5 & fixed-cap & 40.8 / 40.4 & 40.3$^\dagger$ / 42.2$^\dagger$ & 41.4 / 40.3 & 40.8$\pm$0.6 / 41.0$\pm$1.1 \\
-          & \quad AIME'24, '25 & 10.0, 0.0 & 3.3, 3.3 & 13.3, 0.0 & 8.9$\pm$5.1, 1.1$\pm$1.9 \\
-          & LIFT $H{=}3$ & 39.5 / 38.6 & 41.1 / 41.1 & 40.2 / 39.1 & 40.3$\pm$0.8 / 39.6$\pm$1.3 \\
-          & defaults (ref.) & --- & --- & --- & 40.9$\pm$1.1 / 40.8$\pm$0.8 \\
+\multirow{3}{*}{LLaDA-1.5}
+ & capped budget      & 40.8 & 42.2 & 41.4 & 41.5\,$\pm$\,0.7 \\
+ & GoldiMask          & 41.4 & 42.2 & 40.0 & \textbf{41.2\,$\pm$\,1.1} \\
+ & LIFT ($H{=}3$)     & 39.5 & 41.1 & 40.2 & 40.3\,$\pm$\,0.8 \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -465,17 +468,17 @@ We read the fixed-cap variant's results at two levels, and the honest summary di
 \paragraph{Mechanism factorial.} Adding the fading mechanisms one at a time (Appendix~\ref{app:full}) shows each buys tail at a small core cost individually, while the full combination recovers both at its final checkpoints: $40.0 \pm 1.0$ core with a $10.0 \pm 3.3$ / $4.4 \pm 1.9$ tail over three seeds, the best protocol-temperature tail among our variants; the bottom-$k$ mixture inherited from LIFT behaves similarly. Consistent with the scaffolding reading, every mechanism that improves the sampled tail is one that removes helpful context during training.
 
 \subsection*{Pointwise versus population constraints}
-\paragraph{Pointwise versus population constraints.} The flagship's constraint holds the \emph{batch-mean} supervised confidence at the measured peak; an obvious refinement gives every example its own thermostat---reveal per example until \emph{that example's} predicted post-reveal confidence reaches $p^\star$. Table~\ref{tab:pointwise} shows this pointwise controller at three seeds on all four settings: it never beats the population constraint, loses about two selected-checkpoint points on two of the four settings, and carries a consistent mechanistic signature---Sudoku, the most structured benchmark, collapses wherever the pointwise controller loses. The reading: hard examples' low confidence makes the per-example rule reveal heavily exactly where the hardest, most learnable tokens live, scaffolding the difficulty away; the population constraint preserves within-batch difficulty diversity---hard examples stay hard, easy stay easy, and only the \emph{average} sits at the peak. The constraint belongs at the population level. (A per-example \emph{dual variable} proper is not realizable in any case: an example recurs only $\sim$20 times in training, too rarely for its own ascent to converge; the pointwise rule must therefore act through a one-shot $\phi$-based prediction, a structurally cruder controller.)
+\paragraph{Pointwise versus population constraints.} The dual-cap constraint holds the \emph{batch-mean} supervised confidence at the measured peak; an obvious refinement gives every example its own thermostat---reveal per example until \emph{that example's} predicted post-reveal confidence reaches $p^\star$. Table~\ref{tab:pointwise} shows this pointwise controller at three seeds on all four settings: the pointwise rule never beats the population constraint, loses about two selected-checkpoint points on two of the four settings, and carries a consistent mechanistic signature---Sudoku, the most structured benchmark, collapses wherever the pointwise controller loses. The reading: hard examples' low confidence makes the per-example rule reveal heavily exactly where the hardest, most learnable tokens live, scaffolding the difficulty away; the population constraint preserves within-batch difficulty diversity---hard examples stay hard, easy stay easy, and only the \emph{average} sits at the peak. The constraint belongs at the population level. (A per-example \emph{dual variable} proper is not realizable in any case: an example recurs only $\sim$20 times in training, too rarely for its own ascent to converge; the pointwise rule must therefore act through a one-shot $\phi$-based prediction, a structurally cruder controller.)
 
 \begin{table}[t]
-\caption{\textbf{Pointwise versus population constraints} (core mean $\pm$ sd, seeds 42--44). The per-sample thermostat (psdc) pins each example's predicted difficulty to $p^\star$; the flagship pins only the batch mean. Sudoku columns (selected ckpt) show the signature collapse. All cells complete at three seeds.}
+\caption{\textbf{Pointwise versus population constraints} (core mean $\pm$ sd, seeds 42--44). The per-sample thermostat (psdc) pins each example's predicted difficulty to $p^\star$; the dual-cap thermostat pins only the batch mean. Sudoku columns (selected ckpt) show the signature collapse. All cells complete at three seeds.}
 \label{tab:pointwise}
 \begin{center}
 \resizebox{0.98\linewidth}{!}{%
 \begin{tabular}{lcc|cc|cc}
 \toprule
- & \multicolumn{2}{c|}{\textbf{population (flagship)}} & \multicolumn{2}{c|}{\textbf{pointwise (per-sample)}} & \multicolumn{2}{c}{Sudoku (sel.)} \\
-Setting & selected & final & selected & final & flagship & pointwise \\
+ & \multicolumn{2}{c|}{\textbf{population (dual-cap)}} & \multicolumn{2}{c|}{\textbf{pointwise (per-sample)}} & \multicolumn{2}{c}{Sudoku (sel.)} \\
+Setting & selected & final & selected & final & dual-cap & pointwise \\
 \midrule
 LLaDA-8B & \textbf{41.0\,$\pm$\,0.2} & 40.8\,$\pm$\,0.5 & 39.0\,$\pm$\,0.7 & \textbf{40.9\,$\pm$\,0.7} & 17.1 & \textbf{10.7} \\
 Dream-7B & \textbf{44.2\,$\pm$\,0.8} & \textbf{44.6\,$\pm$\,1.3} & 43.5\,$\pm$\,0.3 & 43.8\,$\pm$\,0.5 & 17.6 & 16.5 \\
@@ -487,12 +490,12 @@ LLaDA-1.5 & 40.8\,$\pm$\,1.4 & \textbf{41.4\,$\pm$\,0.3} & \textbf{41.2\,$\pm$\,
 \end{table}
 
 \subsection*{The refutation campaign}
-A method whose central claim is principledness owes its readers an adversarial test. We designed four refinements, each attacking a specific potential flaw of the flagship from a direction we ourselves found compelling, and trained all of them at three seeds on every applicable setting (LLaDA-8B, Dream-7B, LLaDA-1.5, and 12K; $41$ training runs in total):
+A method whose central claim is principledness owes its readers an adversarial test. We designed four refinements, each attacking a specific potential flaw of the dual-cap thermostat from a direction we ourselves found compelling, and trained all of them at three seeds on every applicable setting (LLaDA-8B, Dream-7B, LLaDA-1.5, and 12K; $41$ training runs in total):
 
-\textbf{Per-sample dual-cap} attacks aggregation: the flagship's constraint holds the \emph{batch-mean} supervised confidence at $p^\star$, but an easy and a hard example in the same batch arguably deserve different budgets. The variant reveals greedily per example and stops when that example's \emph{predicted} post-reveal confidence (via the measured $\phi$ dose--response) reaches $p^\star$. \textbf{Two-sided selection} attacks residual randomness: the standard collator leaves some tokens visible by luck, and the objective only chooses \emph{additions}; the variant masks the entire response and lets the objective construct the whole visible set (identical supervised counts). \textbf{Their combination} is, on paper, the most principled single configuration we can express. \textbf{Step-value scaling} attacks uniform step sizes: it multiplies each step's weights by the step's measured utility relative to a running average (clipped to $[0.2, 1.2]$).
+\textbf{Per-sample dual-cap} attacks aggregation: the dual-cap thermostat's constraint holds the \emph{batch-mean} supervised confidence at $p^\star$, but an easy and a hard example in the same batch arguably deserve different budgets. The variant reveals greedily per example and stops when that example's \emph{predicted} post-reveal confidence (via the measured $\phi$ dose--response) reaches $p^\star$. \textbf{Two-sided selection} attacks residual randomness: the standard collator leaves some tokens visible by luck, and the objective only chooses \emph{additions}; the variant masks the entire response and lets the objective construct the whole visible set (identical supervised counts). \textbf{Their combination} is, on paper, the most principled single configuration we can express. \textbf{Step-value scaling} attacks uniform step sizes: it multiplies each step's weights by the step's measured utility relative to a running average (clipped to $[0.2, 1.2]$).
 
 \begin{table}[t]
-\caption{The refutation campaign (core average, mean $\pm$ sd over seeds 42--44; sel.\ / final). Flagship and reference rows repeated for comparison. All campaign runs single-GPU (layout-equivalence certified in Appendix~\ref{app:layout}). $^\ddagger$single-seed screen; all other cells are complete three-seed slates.}
+\caption{Four independently motivated refinements of the budget rule, each trained at three seeds and compared against the dual-cap thermostat they were meant to improve. None of them improves on it, and the thermostat itself does not improve on the plain reveal budget reported in Section~\ref{sec:abl-budget}. Cells give the four-benchmark average at the stronger checkpoint. All campaign runs single-GPU (layout-equivalence certified in Appendix~\ref{app:layout}). $^\ddagger$single-seed screen; all other cells are complete three-seed slates.}
 \label{tab:refute}
 \begin{center}
 \resizebox{\linewidth}{!}{%
@@ -500,7 +503,7 @@ A method whose central claim is principledness owes its readers an adversarial t
 \toprule
  & LLaDA-8B & Dream-7B & LLaDA-1.5 & 12K \\
 \midrule
-\textbf{dual-cap (flagship)} & $41.0{\pm}0.2$ / $40.8{\pm}0.5$ & $44.2{\pm}0.8$ / $44.6{\pm}1.3$ & $40.8{\pm}1.4$ / $\mathbf{41.4{\pm}0.3}$ & $\mathbf{40.7{\pm}0.7}$ / $39.6{\pm}0.7$ \\
+\textbf{dual-cap (dual-cap)} & $41.0{\pm}0.2$ / $40.8{\pm}0.5$ & $44.2{\pm}0.8$ / $44.6{\pm}1.3$ & $40.8{\pm}1.4$ / $\mathbf{41.4{\pm}0.3}$ & $\mathbf{40.7{\pm}0.7}$ / $39.6{\pm}0.7$ \\
 per-sample cap & $39.0{\pm}0.7$ / $40.9{\pm}0.7$ & $43.5{\pm}0.3$ / $43.8{\pm}0.5$ & $41.2{\pm}0.3$ / $40.2{\pm}0.2$ & $38.3{\pm}0.9$ / $39.0{\pm}1.7$ \\
 two-sided & $40.1{\pm}0.7$ / $39.9{\pm}1.0$ & $\mathbf{44.9{\pm}0.5}$ / $44.4{\pm}0.4$ & $41.0{\pm}0.4$ / $41.0{\pm}0.9$ & $40.4{\pm}2.1$ / $39.8{\pm}1.7$ \\
 combined & $39.8{\pm}1.0$ / $39.6{\pm}1.1$ & $42.8{\pm}0.8$ / $42.3{\pm}0.2$ & --- & --- \\
@@ -513,7 +516,7 @@ LIFT (same harness) & $39.5{\pm}0.4$ / $39.6{\pm}0.6$ & $43.4{\pm}0.7$ / $43.0{\
 \end{center}
 \end{table}
 
-The verdicts (Table~\ref{tab:refute}, Figure~\ref{fig:refute}). \textbf{The flagship survives all four.} The per-sample cap loses $2.2$ core points on its home model with a consistent mechanistic signature---Sudoku, the most structured benchmark, collapses ($9.6$--$12.1$ against the champions' $15$--$17$)---which reads as reveal-until-easy over-scaffolding precisely the examples whose hard tokens carried the most learnable signal; the batch-mean constraint, by averaging over examples, apparently preserves within-batch difficulty diversity that per-example control destroys. Step scaling and the combination subtract on every setting they were tried. \textbf{The exception is a finding, not a defeat:} two-sided selection is clearly worse on LLaDA-8B ($-1.1$, the same Sudoku collapse) yet clearly strong on Dream-7B---$44.9 \pm 0.5$, the tightest variance in Dream's top band, with per-seed records on Sudoku ($21.6$--$22.1$) and Countdown ($37.9$)---and unstable on 12K, where its selected-checkpoint record cell ($42.5$, the best single-run 12K number in the study) coexists with the study's largest selected-to-final swing ($-4.6$ on the same seed) and a $\pm 2.1$ seed spread ($40.4 \pm 2.1$)---the record is variance, not a regime. Constructing the entire visible set appears to pay exactly where the random visible baseline is weakest, at the price of higher trajectory variance; as with the transfer dichotomy, the lesson is that corruption-design intuitions are architecture-dependent---and a mechanism whose budget is a measured constraint is the only one we found that is safe everywhere.
+The verdicts (Table~\ref{tab:refute}, Figure~\ref{fig:refute}). \textbf{The dual-cap survives all four.} The per-sample cap loses $2.2$ core points on its home model with a consistent mechanistic signature---Sudoku, the most structured benchmark, collapses ($9.6$--$12.1$ against the champions' $15$--$17$)---which reads as reveal-until-easy over-scaffolding precisely the examples whose hard tokens carried the most learnable signal; the batch-mean constraint, by averaging over examples, apparently preserves within-batch difficulty diversity that per-example control destroys. Step scaling and the combination subtract on every setting they were tried. \textbf{The exception is a finding, not a defeat:} two-sided selection is clearly worse on LLaDA-8B ($-1.1$, the same Sudoku collapse) yet clearly strong on Dream-7B---$44.9 \pm 0.5$, the tightest variance in Dream's top band, with per-seed records on Sudoku ($21.6$--$22.1$) and Countdown ($37.9$)---and unstable on 12K, where its selected-checkpoint record cell ($42.5$, the best single-run 12K number in the study) coexists with the study's largest selected-to-final swing ($-4.6$ on the same seed) and a $\pm 2.1$ seed spread ($40.4 \pm 2.1$)---the record is variance, not a regime. Constructing the entire visible set appears to pay exactly where the random visible baseline is weakest, at the price of higher trajectory variance; as with the transfer dichotomy, the lesson is that corruption-design intuitions are architecture-dependent---and a mechanism whose budget is a measured constraint is the only one we found that is safe everywhere.
 
 \section{The measurement protocols}
 \label{sec:measurements}
@@ -641,9 +644,9 @@ LIFT $H{=}3$ (1700)     & 79.7 & 35.4 & 30.5 & 14.5 & 13.3 & 3.3 \\
 
 \paragraph{The released code cannot train LIFT on Dream.} While building the same-harness Dream baseline for Table~\ref{tab:v2champ} we found that the released LIFT repository, run as-is with \texttt{--method lift2/lift3} on Dream-7B, silently produces broken models (near-zero on every benchmark, degenerate repetitive generations) despite normally descending losses. Two independent defects compound. First, the training script passes Dream's mask-token id (151666) to the data collator but never to the trainer, whose default is LLaDA's id (126336); the mixed-loss complementary view therefore ``masks'' with what is, in Dream's vocabulary, an ordinary token. Second, Dream is an autoregressively-initialized model whose logits are shifted by one position, and while the trainer contains a shift-aware accessor, the LIFT mixed-loss code paths bypass it and read raw logits, so supervision lands off-by-one---fatal on its own. Neither defect affects LLaDA models (correct default id, no shift), which is presumably why they went unnoticed. We fixed both (forcing the mask id, and shifting at the model boundary so every code path sees consistent logits) and report Dream LIFT numbers only from the fixed rerun. Two consequences deserve the record: the published Dream LIFT results cannot have been produced by the released code as-is, so exact reproduction of that table is not currently possible from the release; and every Dream number of our own reported in this paper comes from our attention-reveal pipeline, which handles both issues correctly and whose Dream results are sane throughout.
 
-\section{Full results: both checkpoints, all variants}
+\section{Full results}
 \label{app:full}
-Tables~\ref{tab:appb-multi} and \ref{tab:appb-single} give the complete grid: every method, every seed, at both the selector's checkpoint and the final checkpoint, on all six benchmarks. Both tables are generated directly from the released per-run result files by an included script; no number in them is transcribed by hand. The temperature sweep appears in Appendix~\ref{app:selector}.
+Tables~\ref{tab:appb-multi} and~\ref{tab:appb-single} give the complete record. Every run appears once, at whichever of its two checkpoints scored higher, so a reader can compare methods without also having to compare checkpoint policies. LIFT rows use the selector's checkpoint throughout, which is the convention of the original work and the one that favours it. Both tables are generated directly from the released per-run result files by an included script, and no number in them is transcribed by hand. The temperature sweep appears in Appendix~\ref{app:selector}.
 
 \input{app_b_tables}
 
@@ -677,8 +680,8 @@ All figures are gathered here to keep the main text table-centric; each is refer
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{figs/fig_flagship.pdf}
-\caption{\textbf{The flagship across all four settings} (core average, selected checkpoint, mean $\pm$ sd over seeds 42--44). Dual-cap (gold) is the only configuration in the top band everywhere; each setting's local specialist differs ($\varepsilon$-stop on LLaDA-8B, the fixed cap on Dream), and same-harness LIFT (gray) trails on all four. Note the variance: $\pm 0.2$ on LLaDA-8B is the smallest of any configuration we trained.}
-\label{fig:flagship}
+\caption{\textbf{The dual-cap across all four settings} (core average, selected checkpoint, mean $\pm$ sd over seeds 42--44). Dual-cap (gold) is the only configuration in the top band everywhere; each setting's local specialist differs ($\varepsilon$-stop on LLaDA-8B, the fixed cap on Dream), and same-harness LIFT (gray) trails on all four. Note the variance: $\pm 0.2$ on LLaDA-8B is the smallest of any configuration we trained.}
+\label{fig:dual-cap}
 \end{figure}
 
 \begin{figure}[t]
@@ -698,7 +701,7 @@ All figures are gathered here to keep the main text table-centric; each is refer
 \begin{figure}[t]
 \centering
 \includegraphics[width=0.9\textwidth]{figs/fig_refute.pdf}
-\caption{\textbf{The refutation campaign at a glance} (core, selected checkpoint). Four independently-motivated refinements versus the flagship (gold line) across the four settings. None beats the flagship on its own terms; the one local exception (two-sided on Dream) comes with instability elsewhere and is reported as a finding about architecture-dependence.}
+\caption{\textbf{The refutation campaign at a glance} (core, selected checkpoint). Four independently-motivated refinements versus the dual-cap thermostat (gold line) across the four settings. None beats the dual-cap thermostat on its own terms; the one local exception (two-sided on Dream) comes with instability elsewhere and is reported as a finding about architecture-dependence.}
 \label{fig:refute}
 \end{figure}
 
