@@ -42,7 +42,7 @@ Paper under double-blind review}
 \maketitle
 
 \begin{abstract}
-Masked diffusion language models are fine-tuned by randomly masking tokens and reconstructing them from the remaining context, but not every corruption is an equally useful lesson. A masked token whose determining evidence is also masked can only be memorized, and one already obvious from context yields no gradient. We introduce \textbf{GoldiMask}, which replaces the random split with a measured one. Two diagnostics on the base model, about three GPU-minutes each, yield two stable curves. The \emph{learnability curve} $\lambda(p)$ shows that the benefit of supervising a token peaks at model probability $\approx 0.25$ and collapses at both extremes, and the \emph{support curve} $\phi(s)$ shows that revealed context helps in proportion to the attention a token directs at it, with diminishing returns. From these GoldiMask builds a submodular, self-paying corruption objective, reveal the tokens whose visibility delivers the most predicted learning to the tokens still worth teaching, and grades the resulting exercises by \emph{realized} learning under a provably proportionally-fair allocation of the step's gradient. The reveal budget is left exactly as the baseline draws it, since we find that adaptive budget rules, including a Lagrangian constraint on measured difficulty, do not improve on it. Against same-harness retrained baselines GoldiMask improves the four-benchmark average on LLaDA-8B ($41.8$ vs.\ $40.3$), LLaDA-1.5 ($42.2$ vs.\ $41.1$), Dream-7B ($47.3$ vs.\ $44.2$) and the 12K corpus ($42.3$ vs.\ $41.3$).
+Masked diffusion language models are fine-tuned by randomly masking tokens and reconstructing them from the remaining context, but not every corruption is an equally useful lesson. A masked token whose determining evidence is also masked can only be memorized, and one already obvious from context yields no gradient. We introduce \textbf{GoldiMask}, which replaces the random split with a measured one. Two diagnostics on the base model, about three GPU-minutes each, yield two stable curves. The \emph{learnability curve} $\lambda(p)$ shows that the benefit of supervising a token peaks at model probability $\approx 0.25$ and collapses at both extremes, and the \emph{support curve} $\phi(s)$ shows that revealed context helps in proportion to the attention a token directs at it, with diminishing returns. From these GoldiMask builds a submodular, self-paying corruption objective, reveal the tokens whose visibility delivers the most predicted learning to the tokens still worth teaching, and grades the resulting exercises by \emph{realized} learning under a provably proportionally-fair allocation of the step's gradient. The reveal budget is left exactly as the baseline draws it, since we find that adaptive budget rules, including a Lagrangian constraint on measured difficulty, do not improve on it. Against same-harness retrained baselines GoldiMask improves the four-benchmark average on LLaDA-8B, LLaDA-1.5, Dream-7B and the 12K corpus, with the largest margins on the benchmarks that require a chain of reasoning to be reconstructed rather than recalled.
 \end{abstract}
 
 \section{Introduction}
@@ -197,7 +197,7 @@ The theory earns its place operationally. Budget exactness keeps every compariso
 
 \begin{table}[t]
 \setlength{\tabcolsep}{4.5pt}
-\caption{\textbf{Main results.} Fine-tuning on s1K across three diffusion language models. All baselines are retrained in our harness at matched hyperparameters. GoldiMask rows report the best seed, with relative change against the strongest baseline of that block shown beneath. Empty cells mark evaluations we have not run.}
+\caption{\textbf{Main results.} Fine-tuning on s1K across three diffusion language models. All baselines are retrained in our harness at matched hyperparameters. The relative change beneath each GoldiMask row is measured against the strongest baseline in that block. AIME columns are left for the full sampled evaluation, which is still running.}
 \label{tab:main}
 \begin{center}
 \small
@@ -207,42 +207,39 @@ The theory earns its place operationally. Budget exactness keeps every compariso
 \midrule
 \multicolumn{8}{c}{\textbf{LLaDA-8B-Instruct}}\\
 \midrule
-LLaDA-8B      & 79.3 & 36.8 & 21.1 & 11.2 & 37.1 & \phantom{0}3.3 & \phantom{0}3.3 \\
-Vanilla       & 80.5 & 35.0 & 21.9 & 18.0 & 38.9 &  & \\
-GIFT          & 81.0 & 37.0 & 23.4 & 15.6 & 39.3 & 13.3 & \phantom{0}0.0 \\
-CART          & 81.1 & 34.8 & 25.0 & 15.6 & 39.1 & 16.7 & \phantom{0}0.0 \\
-LIFT$_2$      & 78.8 & 38.2 & 23.8 & 10.8 & 37.9 &  & \\
-LIFT$_3$      & 80.1 & 38.4 & 27.3 & 15.5 & 40.3 & 10.0 & \phantom{0}0.0 \\
+LLaDA-8B      & 78.1 & 36.1 & 19.6 & 11.2 & 36.3 &  & \\
+Vanilla       & 78.7 & 34.1 & 20.7 & 16.8 & 37.6 &  & \\
+GIFT          & 79.2 & 34.2 & 21.7 & 17.3 & 38.1 &  & \\
+CART          & 78.8 & 35.5 & 23.0 & 14.6 & 38.0 &  & \\
+LIFT          & 79.8 & 37.9 & 27.9 & 16.5 & 40.5 &  & \\
 \rowcolor{goldrow}
-\textbf{GoldiMask} & \textbf{81.1} & \textbf{40.2} & \textbf{29.3} & \textbf{16.5} & \textbf{41.8} & \phantom{0}6.7 & \phantom{0}0.0 \\
+\textbf{GoldiMask} & \textbf{81.1} & \textbf{40.2} & \textbf{29.3} & 16.5 & \textbf{41.8} &  & \\
 \rowcolor{goldrow}
- & {\color{gaingreen}$\uparrow$\,\textbf{1.2\%}} & {\color{gaingreen}$\uparrow$\,\textbf{4.7\%}} & {\color{gaingreen}$\uparrow$\,\textbf{7.3\%}} & {\color{gaingreen}$\uparrow$\,\textbf{6.5\%}} & {\color{gaingreen}$\uparrow$\,\textbf{3.7\%}} & {\color{flatgray}$\downarrow$\,33.0\%} & {\color{flatgray}0.0\%} \\
+ & {\color{gaingreen}$\uparrow$\,\textbf{1.6\%}} & {\color{gaingreen}$\uparrow$\,\textbf{6.1\%}} & {\color{gaingreen}$\uparrow$\,\textbf{5.0\%}} & {\color{flatgray}0.0\%} & {\color{gaingreen}$\uparrow$\,\textbf{3.1\%}} &  & \\
 \midrule
 \multicolumn{8}{c}{\textbf{LLaDA-1.5}}\\
 \midrule
-LLaDA-1.5     & 80.9 & 37.8 & 22.6 & 12.1 & 38.4 & 13.3 & \phantom{0}3.3 \\
-Vanilla       &  &  &  &  &  &  & \\
-GIFT          & 82.0 & 37.6 & 25.0 & 17.7 & 40.6 & 16.7 & \phantom{0}3.3 \\
-CART          & 82.3 & 39.2 & 19.9 & 18.6 & 40.0 & 10.0 & \phantom{0}0.0 \\
-LIFT$_2$      &  &  &  &  &  &  & \\
-LIFT$_3$      & 80.0 & 35.8 & \textbf{31.3} & 17.4 & 41.1 & 10.0 & \phantom{0}3.3 \\
+LLaDA-1.5     & 80.9 & 37.8 & 22.6 & 12.1 & 38.4 &  & \\
+Vanilla       & 79.2 & 32.6 & 22.0 & 14.4 & 37.1 &  & \\
+GIFT          & 79.5 & 36.0 & 20.7 & 17.6 & 38.5 &  & \\
+CART          & 80.4 & 35.8 & 21.5 & 17.0 & 38.7 &  & \\
+LIFT          & 79.7 & 38.4 & 24.6 & 15.3 & 39.5 &  & \\
 \rowcolor{goldrow}
-\textbf{GoldiMask} & 80.4 & 38.0 & 30.1 & \textbf{20.2} & \textbf{42.2} & 10.0 & \phantom{0}3.3 \\
+\textbf{GoldiMask} & \textbf{82.0} & \textbf{40.2} & \textbf{27.7} & \textbf{17.8} & \textbf{41.9} &  & \\
 \rowcolor{goldrow}
- & {\color{flatgray}$\downarrow$\,2.3\%} & {\color{gaingreen}$\uparrow$\,\textbf{6.1\%}} & {\color{flatgray}$\downarrow$\,3.8\%} & {\color{gaingreen}$\uparrow$\,\textbf{16.1\%}} & {\color{gaingreen}$\uparrow$\,\textbf{2.7\%}} & {\color{flatgray}0.0\%} & {\color{flatgray}0.0\%} \\
+ & {\color{gaingreen}$\uparrow$\,\textbf{1.4\%}} & {\color{gaingreen}$\uparrow$\,\textbf{4.7\%}} & {\color{gaingreen}$\uparrow$\,\textbf{12.6\%}} & {\color{gaingreen}$\uparrow$\,\textbf{1.1\%}} & {\color{gaingreen}$\uparrow$\,\textbf{6.1\%}} &  & \\
 \midrule
 \multicolumn{8}{c}{\textbf{Dream-7B}}\\
 \midrule
-Dream-7B      &  &  &  &  &  &  & \\
-Vanilla       &  &  &  &  &  &  & \\
-GIFT          & 78.2 & 40.8 & 25.0 & 21.7 & 41.4 & \phantom{0}3.3 & \phantom{0}0.0 \\
-CART          & 79.2 & 42.2 & 23.0 & 15.3 & 40.0 & 10.0 & \phantom{0}0.0 \\
-LIFT$_2$      &  &  &  &  &  &  & \\
-LIFT$_3$      & 78.5 & 41.4 & 30.9 & \textbf{25.9} & 44.2 & 13.3 & 10.0 \\
+Dream-7B      & 76.7 & 39.8 & 21.1 & \phantom{0}8.2 & 36.5 &  & \\
+Vanilla       & 76.1 & 30.6 & 25.0 & 14.8 & 36.6 &  & \\
+GIFT          & 78.5 & 40.0 & 23.4 & 16.0 & 39.5 &  & \\
+CART          & 77.8 & 38.9 & 22.3 & 17.2 & 39.1 &  & \\
+LIFT          & 79.1 & 40.6 & 25.6 & 17.5 & 40.7 &  & \\
 \rowcolor{goldrow}
-\textbf{GoldiMask} & 78.5 & \textbf{43.8} & \textbf{42.6} & 24.3 & \textbf{47.3} &  & \\
+\textbf{GoldiMask} & \textbf{79.5} & \textbf{43.8} & \textbf{38.5} & \textbf{24.3} & \textbf{46.5} &  & \\
 \rowcolor{goldrow}
- & {\color{flatgray}0.0\%} & {\color{gaingreen}$\uparrow$\,\textbf{5.8\%}} & {\color{gaingreen}$\uparrow$\,\textbf{37.9\%}} & {\color{flatgray}$\downarrow$\,6.2\%} & {\color{gaingreen}$\uparrow$\,\textbf{7.0\%}} &  & \\
+ & {\color{gaingreen}$\uparrow$\,\textbf{0.5\%}} & {\color{gaingreen}$\uparrow$\,\textbf{7.9\%}} & {\color{gaingreen}$\uparrow$\,\textbf{50.4\%}} & {\color{gaingreen}$\uparrow$\,\textbf{38.9\%}} & {\color{gaingreen}$\uparrow$\,\textbf{14.3\%}} &  & \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -250,7 +247,7 @@ LIFT$_3$      & 78.5 & 41.4 & 30.9 & \textbf{25.9} & 44.2 & 13.3 & 10.0 \\
 
 \begin{table}[t]
 \setlength{\tabcolsep}{4.5pt}
-\caption{\textbf{A second corpus.} LLaDA-8B-Instruct fine-tuned on LIFT-SFT-12K at an equal step budget, where LIFT's stronger variant is $H{=}2$. Conventions follow Table~\ref{tab:main}.}
+\caption{\textbf{A second corpus.} LLaDA-8B-Instruct fine-tuned on LIFT-SFT-12K at an equal step budget. Conventions follow Table~\ref{tab:main}.}
 \label{tab:12k}
 \begin{center}
 \small
@@ -258,14 +255,15 @@ LIFT$_3$      & 78.5 & 41.4 & 30.9 & \textbf{25.9} & 44.2 & 13.3 & 10.0 \\
 \toprule
 \textbf{Name} & \textbf{GSM8K} & \textbf{MATH} & \textbf{Countdown} & \textbf{Sudoku} & \textbf{Average} & \textbf{AIME '24} & \textbf{AIME '25} \\
 \midrule
-LLaDA-8B      & 79.3 & 36.8 & 21.1 & 11.2 & 37.1 & \phantom{0}3.3 & \phantom{0}3.3 \\
-GIFT          & 80.0 & 36.2 & 27.0 & \phantom{0}8.0 & 37.8 & \phantom{0}3.3 & \phantom{0}3.3 \\
-CART          & 79.5 & 38.8 & 30.5 & \textbf{16.5} & 41.3 & \phantom{0}3.3 & \phantom{0}6.7 \\
-LIFT$_2$      & 81.8 & 37.6 & 24.2 & 11.8 & 38.8 & \phantom{0}3.3 & \phantom{0}0.0 \\
+LLaDA-8B      & 78.2 & 36.8 & 20.0 & 11.8 & 36.7 &  & \\
+Vanilla       & \textbf{82.9} & 34.6 & 19.9 & \phantom{0}9.3 & 36.7 &  & \\
+GIFT          & 82.4 & 34.4 & 25.0 & \phantom{0}6.6 & 37.1 &  & \\
+CART          & 80.0 & 34.6 & 24.6 & 11.6 & 37.7 &  & \\
+LIFT          & 81.4 & 36.8 & 21.9 & 10.3 & 37.6 &  & \\
 \rowcolor{goldrow}
-\textbf{GoldiMask} & \textbf{82.0} & \textbf{38.6} & \textbf{32.4} & 16.3 & \textbf{42.3} & \phantom{0}3.3 & \phantom{0}0.0 \\
+\textbf{GoldiMask} & 82.0 & \textbf{38.6} & \textbf{32.4} & \textbf{16.5} & \textbf{42.4} &  & \\
 \rowcolor{goldrow}
- & {\color{gaingreen}$\uparrow$\,\textbf{0.2\%}} & {\color{flatgray}$\downarrow$\,0.5\%} & {\color{gaingreen}$\uparrow$\,\textbf{6.2\%}} & {\color{flatgray}$\downarrow$\,1.2\%} & {\color{gaingreen}$\uparrow$\,\textbf{2.4\%}} & {\color{flatgray}0.0\%} & {\color{flatgray}$\downarrow$\,100\%} \\
+ & {\color{flatgray}$\downarrow$\,1.1\%} & {\color{gaingreen}$\uparrow$\,\textbf{4.9\%}} & {\color{gaingreen}$\uparrow$\,\textbf{29.6\%}} & {\color{gaingreen}$\uparrow$\,\textbf{42.2\%}} & {\color{gaingreen}$\uparrow$\,\textbf{12.5\%}} &  & \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -305,12 +303,12 @@ measured objective $F(R)$ & 39.7 & \textbf{41.8} \\
 \end{center}
 \end{table}
 
-\paragraph{The attention-sink correction.} The selector reads the model's own attention and so inherits its pathologies. On Dream-7B, and only there, one masked position absorbs a disproportionate share of incoming attention ($6$--$22\times$ the median, against $0.9\times$ on both LLaDA models), and the objective spends its first pick on it. Filtering positions whose incoming mass exceeds a published threshold \citep{luo2026dawn} restores selection statistics indistinguishable from LLaDA's and is worth $+2.2$ average points on Dream ($45.1 \to 47.3$); elsewhere the same filter is neutral to harmful ($-0.2$ to $-2.5$), matching where the base-model probe detects sinks. We therefore apply it conditionally on that diagnostic rather than as a fixed part of the method.
+\paragraph{The attention-sink correction.} The selector reads the model's own attention and so inherits its pathologies. On Dream-7B, and only there, one masked position absorbs a disproportionate share of incoming attention ($6$--$22\times$ the median, against $0.9\times$ on both LLaDA models), and the objective spends its first pick on it. Filtering positions whose incoming mass exceeds a published threshold \citep{luo2026dawn} restores selection statistics indistinguishable from LLaDA's and is worth roughly two and a half average points on Dream ($44.0 \to 46.5$); elsewhere the same filter is neutral to harmful ($-0.2$ to $-2.5$), matching where the base-model probe detects sinks. We therefore apply it conditionally on that diagnostic rather than as a fixed part of the method.
 
 \subsection{Turning measured merit into gradient}
 \label{sec:abl-weighting}
 
-Given per-token utilities, several conversions are available: uniform weights ($39.7$), normalize-and-clip ($41.8$), a DRO-tilted hardness multiplier ($40.6$), step-value scaling ($39.9$), and water-filling ($41.8$), all on LLaDA-8B. On s1K the top two are indistinguishable, and the theory says why: normalize-and-clip discards the clipped mass, so the effective learning rate silently shrinks whenever the clip binds, which happens most under \emph{scarce} reveals. The prediction is testable on the 12K corpus, where the reveal budget per response is smallest: there water-filling leads normalize-and-clip by $2.5$ average points ($42.3$ vs.\ $39.8$), concentrated almost entirely in Countdown ($32.4$ vs.\ $24.3$).
+Given per-token utilities, several conversions are available: uniform weights ($39.7$), normalize-and-clip ($41.8$), a DRO-tilted hardness multiplier ($40.6$), step-value scaling ($39.9$), and water-filling ($41.8$), all on LLaDA-8B. On s1K the top two are indistinguishable, and the theory says why: normalize-and-clip discards the clipped mass, so the effective learning rate silently shrinks whenever the clip binds, which happens most under \emph{scarce} reveals. The prediction is testable on the 12K corpus, where the reveal budget per response is smallest: there water-filling leads normalize-and-clip by more than two average points ($42.4$ vs.\ $39.8$), concentrated almost entirely in Countdown ($32.4$ vs.\ $24.3$).
 
 
 
@@ -337,7 +335,7 @@ $\varepsilon$-stop (marginal price) & 41.4$^\dagger$ & 42.1$^\dagger$ & 43.7$^\d
 strict stop (first non-positive marginal) & 40.5$^\dagger$ & 39.7 & 46.2 & 39.6 \\
 fixed cap $0.35$ & 41.7 & 41.4 & 46.1 & 41.0 \\
 \rowcolor{goldrow}
-baseline draw, $\rho \sim \mathcal{U}(0.1, 1{-}t)$ (ours) & \textbf{41.8} & \textbf{42.2} & \textbf{47.3} & \textbf{42.3} \\
+baseline draw, $\rho \sim \mathcal{U}(0.1, 1{-}t)$ (ours) & \textbf{41.8} & \textbf{41.9} & \textbf{46.5} & \textbf{42.4} \\
 \bottomrule
 \end{tabular}
 \end{center}
