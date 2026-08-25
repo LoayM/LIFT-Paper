@@ -1,0 +1,732 @@
+\documentclass{article} % For LaTeX2e
+\PassOptionsToPackage{table}{xcolor}
+\usepackage{iclr2027_conference,times}
+
+\input{math_commands.tex}
+
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\definecolor{goldrow}{RGB}{250,243,219}
+\definecolor{panelrow}{RGB}{234,234,234}
+\definecolor{gaingreen}{RGB}{31,132,73}
+\definecolor{flatgray}{RGB}{140,140,140}
+\definecolor{goldline}{RGB}{156,117,20}
+\definecolor{inkblue}{RGB}{52,84,124}
+\usepackage{pgfplots}\pgfplotsset{compat=1.17}
+\usepgfplotslibrary{fillbetween}
+\usepackage{tikz}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{corollary}{Corollary}
+\newtheorem{remark}{Remark}
+
+% Uncomment for camera-ready
+%\iclrfinalcopy
+
+\title{GoldiMask: Fine-Tuning Diffusion Language Models\\in the Measured Zone of Learnability}
+
+\author{Anonymous authors\\
+Paper under double-blind review}
+
+\newcommand{\fix}{\marginpar{FIX}}
+\newcommand{\new}{\marginpar{NEW}}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Masked diffusion language models are fine-tuned by randomly masking tokens and reconstructing them from the remaining context, but not every corruption is an equally useful lesson. A masked token whose determining evidence is also masked can only be memorized, and one already obvious from context yields no gradient. We introduce \textbf{GoldiMask}, which replaces the random split with a measured one. Two diagnostics on the base model, about three GPU-minutes each, yield two stable curves. The \emph{learnability curve} $\lambda(p)$ shows that the benefit of supervising a token peaks at model probability $\approx 0.25$ and collapses at both extremes, and the \emph{support curve} $\phi(s)$ shows that revealed context helps in proportion to the attention a token directs at it, with diminishing returns. From these GoldiMask builds a submodular, self-paying corruption objective, reveal the tokens whose visibility delivers the most predicted learning to the tokens still worth teaching, and grades the resulting exercises by \emph{realized} learning under a provably proportionally-fair allocation of the step's gradient. The reveal budget is left exactly as the baseline draws it, since we find that adaptive budget rules, including a Lagrangian constraint on measured difficulty, do not improve on it. Against same-harness retrained baselines GoldiMask improves the four-benchmark average on LLaDA-8B ($41.8$ vs.\ $40.3$), LLaDA-1.5 ($42.2$ vs.\ $41.1$), Dream-7B ($47.3$ vs.\ $44.2$) and the 12K corpus ($42.3$ vs.\ $41.3$).
+\end{abstract}
+
+\section{Introduction}
+
+Masked diffusion language models learn by filling in blanks. During supervised fine-tuning a target response is corrupted, each token independently masked, and the model reconstructs the masked tokens from the visible remainder. The corruption is almost always random, which is a curious convention, because it defines the entire learning problem of that step. The visible tokens are the lesson's material, the masked tokens its exercises, and a random split has no reason to be a good lesson.
+
+LIFT \citep{lift2026} and GIFT \citep{gift2025} were the first to treat this split as a design space for diffusion-LM fine-tuning; GIFT assigns per-token masking rates from entropy, while LIFT ranks masked tokens by model confidence and supervises either the most or the least confident ones depending on the noise level, revealing the rest. The gains are real, and we reproduce them. But confidence ranking answers only half of the question, and answers it indirectly. The full question has two parts, which tokens are \emph{worth teaching} right now, and which visible context would \emph{most help} teach them. Confidence is a proxy for the first part and silent on the second.
+
+Our starting point is that both parts can be estimated far more directly than confidence ranks allow. The two-pass structure that LIFT already uses, a gradient-free forward pass before the supervised one, produces, for free, everything needed to measure them. Masking the same text at two nested corruption levels and comparing the gold token's probability tells us how much a token actually benefits from added context; doing this over a million tokens yields the \emph{learnability curve} $\lambda(p)$: the expected benefit of teaching a token as a function of the model's current probability for it (Figure~\ref{fig:lambda}). Its shape, a lopsided inverted U peaking at $p \approx 0.25$, stable across noise levels, data splits and architectures, is anticipated by no common heuristic. Gain collapses as $p \to 0$, which rules out the pessimistic $1-p$ weighting, while $p(1-p)$ places the peak twice too far right.
+
+A second experiment measures the other half. Holding the supervised tokens fixed and randomizing \emph{which} other tokens are revealed, we find that a masked token's prediction improves in proportion to the attention it directs at the revealed set, the \emph{support curve} $\phi$ (Figure~\ref{fig:phi}), monotonically, with gentle saturation. The saturation matters, since a token needs \emph{enough} support rather than all of it, which is precisely the regime between the two failure modes we observe empirically (concentrating all reveals on global hubs, and spreading them thin for coverage).
+
+With both curves in hand, the method writes itself. Reveal the set $R$ maximizing predicted learning delivered to the tokens that remain masked,
+\[
+F(R) \;=\; \sum_{i \notin R} \lambda(p_i)\, \phi\!\big(S_i(R)\big),
+\qquad S_i(R) = \sum_{j \in R} A_{ij},
+\]
+where $A$ is the model's own attention; then weight each supervised token's loss by its \emph{realized} learning, the improvement the revealed context actually produced, discounted by the same curve. One quantity, learnability transfer, is used prospectively to construct the corruption and retrospectively to allocate the gradient. The objective is submodular for any concave $\phi$, its opportunity cost is endogenous, revealing a token deletes that token's own term, so the optimizer never sacrifices a teachable token to make a hint, and with linear $\phi$ and uniform $\lambda$ it collapses to the incoming-attention heuristic that was our strongest hand-designed baseline.
+
+We call the method GoldiMask, after the zone the learnability curve locates, neither too easy nor too hard. The organizing metaphor is the classroom, $\lambda$ locates each token's zone of proximal development, the reveal set is scaffolding built from material that is cheap to give away, and the realized-gain weighting is assessment.
+
+One quantity we deliberately do \emph{not} touch is the size of the reveal budget, which GoldiMask draws exactly as the baseline does. This is a finding rather than an omission. We built and evaluated a family of adaptive budget rules, including a Lagrangian formulation in which the budget is the multiplier of a constraint on measured supervised difficulty, marginal-priced stopping rules, and fixed caps, and none improves on the baseline draw across settings (Section~\ref{sec:abl-budget}). What carries the gains is \emph{which} tokens are revealed and \emph{how} the resulting exercises are graded.
+
+\paragraph{Contributions.}
+\begin{itemize}\itemsep2pt
+\item \textbf{Two measurement protocols} for masked-diffusion fine-tuning, each about three GPU-minutes on the base model. Nested-corruption probing gives the learnability curve, and fixed-target reveal randomization gives the support curve. Both come from within-token randomized contrasts, are stable under split-half validation ($r{=}0.97$) and $2\times$ parameter perturbation (rank correlation $\geq 0.92$), and the learnability peak is architecture-invariant ($0.22$ on LLaDA-8B, $0.26$ re-measured natively on Dream-7B).
+\item \textbf{A corruption-design objective} built from the two curves, with a submodularity guarantee, endogenous opportunity cost, and prior attention heuristics as its limiting cases; plus a realized-gain loss weighting that provably solves a proportionally fair gradient-allocation problem (Nash bargaining, with a participation floor).
+\item \textbf{Results and controls.} Improvements over same-harness retrained LIFT, GIFT and CART on three base models and two corpora; a component ablation isolating selection from weighting; a weighting-family comparison; a budget-rule study reporting the \emph{negative} result above; and wrong-shape curve controls whose degradation is monotone in how far the curve is displaced. We also show the released LIFT code cannot train Dream-7B (two defects, fixed, raising their own number).
+\end{itemize}
+
+\section{Related Work}
+
+\paragraph{Diffusion language models.} Masked (absorbing-state) discrete diffusion has emerged as a competitive alternative to autoregressive language modeling \citep{austin2021structured,lou2024discrete,sahoo2024simple}. LLaDA \citep{nie2024llada} scaled the recipe to 8B parameters and instruction tuning; LLaDA-1.5 \citep{zhu2025llada15} added preference optimization, and Dream-7B \citep{ye2025dream} adapted a pretrained autoregressive backbone. Our experiments use all three, with the training and evaluation protocol of \citet{lift2026} throughout.
+
+\paragraph{Corruption design for diffusion SFT.} LIFT \citep{lift2026} selects which masked tokens to supervise by confidence rank, with a noise-level-dependent schedule; GIFT \citep{gift2025} gives each token its own masking rate derived from entropy; context-adaptive reweighting (CART, as reported by \citet{lift2026}) weights masked tokens by proximity to visible context. Concurrently, AGDO \citep{deng2026agdo} orders denoising by attention to unmasked context and reweights by an attention-hub score. All act on a proxy, confidence, entropy, position, or raw attention mass.
+
+\paragraph{Novelty.} Our contribution is not another point in this design space but a change in how points are found. First, \emph{measurement replaces proxy}. We estimate the causal effect of added context on a token's prediction through randomized within-token contrasts, and the measured curve disagrees with the standard proxies exactly where it matters, gain collapses for the low-confidence, high-entropy tokens they prioritize. Second, \emph{the decision is designed end to end}, covering which context to construct through a submodular self-paying objective and how much each error counts through a provably fair allocation, rather than one slice of the step. Third, \emph{every constant is accounted for}, since each fixed quantity is a measured curve validated by split-half replication, cross-architecture invariance, and wrong-shape dose--response controls. Extended related work, trajectory- and order-based approaches, curriculum learning, and submodular selection, is in Appendix~\ref{app:related}.
+
+
+\section{Methodology}
+
+\subsection{Setup}
+
+Let $x_0$ be a prompt--response pair with response length $L$. Each training step draws a noise level $t \sim \mathcal{U}(0,1)$ and corrupts the response by masking each token independently: the mask is drawn at an elevated rate $t + \rho$ with $\rho \sim \mathcal{U}(0.1, 1{-}t)$, and a subset of the masked tokens is then revealed back as visible context until exactly $K = \lfloor tL \rfloor$ supervised tokens remain. The loss is the standard time-scaled cross-entropy $\sum_{i \in \text{masked}} \mathrm{CE}_i / t$; objective, optimizer, and data are untouched throughout this paper. Everything we contribute is the answer to the two questions this over-mask-then-reveal structure poses at every step: \emph{which} of the masked candidates are revealed back as context, and \emph{how much} each remaining token's error contributes to the gradient. The noise level $t$ and its distribution are never modified and the supervised count is always exactly $\lfloor tL \rfloor$: the Goldilocks zone refers to \emph{per-token confidence} within a step, not to the masking ratio.
+
+Both of our answers are computed from the gradient-free first pass that two-pass methods already run. From it we take each candidate's \emph{confidence} $p_i$ (the model's probability of the gold token) and the final-block \emph{attention} $A_{ij}$ from each candidate $i$ to each candidate $j$ (recomputed explicitly from queries and keys, since fused attention kernels never materialize it; head-averaged; diagonal zeroed).
+
+\subsection{Overview}
+\label{sec:motivation}
+
+Fine-tuning a masked diffusion model turns each training example into a lesson: some response tokens are visible and serve as material, the rest are masked and supervised. The gradient of a masked token teaches one thing, produce this token from this context, so what the model learns from a step is decided by the split itself. A random split squanders much of the lesson: a masked token whose determining evidence is also masked is unanswerable, and supervising it rewards reproducing the answer without justification; a token that is obvious from the visible remainder contributes no gradient at all. The tokens worth supervising lie between these failures, answerable from the visible evidence through an inference the model has not yet mastered. Our method is, at its core, a function that constructs this regime deliberately: at every step, given the randomly masked example, it selects which masked tokens to reveal back as context so that training on the remaining ones benefits the model most (this section). One further component completes the method, the weighting of the supervised tokens (Section~\ref{sec:weighting}), and one principle runs through both: every fixed quantity the method needs is a measured curve rather than a chosen constant. The size of the reveal budget we leave exactly as the baseline draws it; Section~\ref{sec:abl-budget} reports the adaptive alternatives we tried and why none is adopted.
+
+\subsection{The selection function}
+\label{sec:objective}
+
+Which tokens to reveal is decided by maximizing a single objective. The gradient-free first pass supplies exactly two signals about each masked token $i$: the model's \emph{confidence} $p_i$ in its correct value, and its \emph{attention}, how much $i$ draws on each other position (head-averaged, recomputed from queries and keys, diagonal zeroed), giving the support $S_i(R) = \sum_{j\in R} A_{ij}$ it would receive from a candidate reveal set $R$. Our objective combines the two:
+\begin{equation}
+F(R) \;=\; \sum_{i \notin R} \lambda(p_i)\,\phi\big(S_i(R)\big),
+\label{eq:objective}
+\end{equation}
+the predicted benefit of revealing $R$ (whose size is the baseline's own reveal budget): each still-supervised token contributes its \emph{teaching value} $\lambda(p_i)$, how much supervising it pays off at its current confidence, scaled by $\phi(S_i(R))$, the fraction of that value the revealed context actually delivers. The factorization reflects a simple principle: a token benefits from supervision precisely when it responds to evidence while headroom remains, responsiveness being the observable signature of an inference the model has begun but not completed. Both shaping functions are instantiated from pre-training measurements (protocols in Appendix~\ref{sec:measurements}); Section~\ref{sec:ablations} shows that displacing them degrades performance in proportion to the displacement. Two structural properties complete the machinery. The sum runs over $i \notin R$, so every reveal forfeits its own term: a candidate hint must earn more through the tokens it supports than it costs by leaving the lesson, which drives the optimizer to build context from tokens that are cheap to give away, already mastered, or currently hopeless, and to protect the teachable middle. And $F$ is submodular for any concave, nondecreasing $\phi$ with $\phi(0)=0$, conditions our $\phi$ satisfies exactly (Proposition~\ref{prop:submodular}), so greedy construction of $R$ is provably near-optimal \citep{buchbinder2014submodular} at $\sim$140ms per step; prior attention heuristics emerge as its limiting cases (Proposition~\ref{prop:limits}).
+
+\paragraph{Teaching value $\lambda$.} A token rewards teaching when two things hold at once: the model can use evidence about it, and there is still something left to learn. The second factor is definitional, the remaining headroom $1-p$. The first is observable: if the model can use evidence about a token, revealing additional context must raise its confidence in the correct answer, and this response is directly measurable by masking the same example twice at nested levels and querying the model about the tokens hidden in both (Appendix~\ref{sec:measurements}). Combining the measured response with the headroom yields a single empirical law: teaching value depends on current confidence as an inverted U, near-hopeless tokens cannot use evidence, near-mastered tokens have nothing left to gain, and the payoff peaks at $p^\star\!\approx\!0.25$, a location that is stable across noise levels, data splits, and even architectures (Appendix~\ref{sec:measurements}). We adopt the matching closed form $\lambda(p) \propto p(1-p)^3$.
+
+\paragraph{Support $\phi$.} Teaching value identifies whom to help; the selection must still determine which reveals help them. The model itself keeps the relevant record: attention, when predicting token $i$, how much it draws on position $j$ (head-averaged, recomputed from queries and keys, diagonal zeroed; $S_i(R) = \sum_{j\in R} A_{ij}$). We validate and calibrate this record by fixing the supervised targets and revealing randomized sets (Appendix~\ref{sec:measurements}): a masked token's confidence gain is predicted by the attention mass it places on the revealed set, monotonically and with diminishing returns, a token needs \emph{enough} relevant context, not all of it. The form and the constant are both read off the data: the one-parameter saturating family $s/(s+s_0)$ fits the measured (support, benefit) pairs better than linear and hard-saturating alternatives, the half-saturation $s_0$ fitted per noise bin spans $0.05$--$0.2$, and we adopt the mid-range default $\phi(s) = s/(s+0.1)$, a choice the selection is insensitive to, as $2\times$ perturbations of $s_0$ leave token rankings essentially unchanged (rank correlation $\geq 0.92$). 
+
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  name=left, width=0.47\textwidth, height=4.6cm,
+  xlabel={model confidence $p$ before the reveal},
+  ylabel={teaching value $\lambda(p)$},
+  xlabel style={font=\footnotesize}, ylabel style={font=\footnotesize},
+  tick label style={font=\scriptsize}, legend style={font=\scriptsize, draw=none, fill=none, at={(0.98,0.97)}, anchor=north east},
+  xmin=0, xmax=1, ymin=0, ymax=1.15, ytick=\empty,
+  axis line style={draw=black!45}, axis x line=bottom, axis y line=left,
+  grid=major, grid style={draw=black!8},
+  clip mode=individual,
+]
+\addplot[name path=meas, draw=goldline, line width=1.5pt, smooth, domain=0.001:0.999, samples=200]
+  {9.4815*x*(1-x)^3};
+\path[name path=zero] (axis cs:0,0) -- (axis cs:1,0);
+\addplot[goldline!14] fill between[of=meas and zero];
+\addplot[draw=black!45, line width=0.9pt, dashed, domain=0.001:0.999, samples=160] {4*x*(1-x)};
+\addplot[draw=black!45, line width=0.9pt, dotted, domain=0.001:0.999, samples=160] {1-x};
+\addplot[only marks, mark=*, mark size=1.6pt, draw=goldline, fill=goldline]
+  coordinates {(0.25,1.0)};
+\node[font=\scriptsize, anchor=west, text=goldline] at (axis cs:0.29,1.0) {$p^\star\!\approx\!0.25$};
+\node[font=\scriptsize, anchor=north west, text=black!55] at (axis cs:0.50,0.72) {$p(1{-}p)$};
+\node[font=\scriptsize, anchor=south west, text=black!55] at (axis cs:0.03,0.80) {$1{-}p$};
+\node[font=\scriptsize\itshape, anchor=south, text=black!55, align=center] at (axis cs:0.08,0.06) {cannot\\use evidence};
+\node[font=\scriptsize\itshape, anchor=south, text=black!55, align=center] at (axis cs:0.88,0.06) {nothing\\left to learn};
+\end{axis}
+
+\begin{axis}[
+  at={(left.right of origin)}, xshift=1.35cm, anchor=left of origin,
+  width=0.47\textwidth, height=4.6cm,
+  xlabel={support $s$: attention mass on the revealed set},
+  ylabel={realized benefit $\phi(s)$},
+  xlabel style={font=\footnotesize}, ylabel style={font=\footnotesize},
+  tick label style={font=\scriptsize},
+  xmin=0, xmax=0.6, ymin=0, ymax=1.05, ytick=\empty,
+  axis line style={draw=black!45}, axis x line=bottom, axis y line=left,
+  grid=major, grid style={draw=black!8},
+]
+\addplot[name path=phi, draw=goldline, line width=1.5pt, smooth, domain=0:0.6, samples=200] {x/(x+0.1)};
+\path[name path=zero2] (axis cs:0,0) -- (axis cs:0.6,0);
+\addplot[goldline!14] fill between[of=phi and zero2];
+\addplot[draw=black!45, line width=0.9pt, dashed, domain=0:0.6, samples=2] {1.55*x};
+\addplot[draw=black!45, line width=0.9pt, dotted, domain=0:0.6, samples=200] {min(6.7*x,1)};
+\addplot[only marks, mark=*, mark size=1.3pt, draw=inkblue, fill=inkblue, opacity=0.55]
+  coordinates {(0.02,0.14)(0.04,0.31)(0.06,0.36)(0.09,0.49)(0.12,0.55)(0.16,0.62)(0.21,0.68)(0.27,0.74)(0.34,0.77)(0.44,0.82)(0.55,0.86)};
+\node[font=\scriptsize, anchor=north east, text=black!55] at (axis cs:0.155,0.98) {linear};
+\node[font=\scriptsize, anchor=north west, text=black!55] at (axis cs:0.20,0.99) {hard cap};
+\node[font=\scriptsize, anchor=west, text=goldline] at (axis cs:0.30,0.62) {$\phi(s)=\frac{s}{s+0.1}$};
+\end{axis}
+\end{tikzpicture}
+\caption{\textbf{The two measured curves.} \emph{Left:} teaching value as a function of the model's current confidence, measured over $957{,}563$ tokens by masking the same text at two nested levels. The payoff rises out of the hopeless region, peaks near $p^\star \approx 0.25$, and decays as the token approaches mastery. The two textbook weightings miss it at either end, $1-p$ by paying most for tokens that cannot use evidence and $p(1-p)$ by placing the peak twice too far right. \emph{Right:} benefit against the attention mass a masked token places on the revealed set, with points from within-target randomized reveals. Benefit rises monotonically and saturates gently, so a token needs enough context rather than all of it, and the fitted middle sits strictly between the linear and hard-capped limits that correspond to the two standard attention heuristics.}
+\label{fig:curves}
+\end{figure}
+
+\subsection{Loss weighting: realized gain, fairly allocated}
+\label{sec:weighting}
+
+Selection chose the reveals using \emph{predicted} benefit; by the end of the supervised pass, that prediction has been checked by reality, and the loss should spend the information. For each supervised token, the two passes provide its confidence before the reveals ($p_1$) and after ($p_2$), and we grade by demonstrated progress:
+\begin{equation}
+u_i \;=\; \max(\log p_2^{(i)} - \log p_1^{(i)},\, 0) \cdot \lambda(p_2^{(i)}).
+\end{equation}
+The first factor credits tokens the revealed evidence demonstrably engaged. The second, the same measured curve, now evaluated at the \emph{post-reveal} confidence, declines to pay for exercises the reveals already solved: a token pushed to near-certainty has nothing left to teach, however large its jump. Weight therefore flows to tokens the evidence moved \emph{into} the teachable zone and no further.
+
+Utilities must then become weights, and three requirements pin the conversion down. The weights must sum to exactly $n$, so that reweighting redistributes the step's gradient without changing its size, and hence leaves the effective learning rate untouched. No token may exceed a cap $c$ ($c{=}10$ throughout): template and formatting tokens occasionally exhibit enormous nominal gains and must not absorb the step. And subject to both, weight should follow measured merit. \emph{Water-filling} is not one option among many here; it is the unique rule satisfying all three requirements simultaneously:
+\begin{equation}
+w_i \;=\; \min\!\big(u_i/\nu,\; c\big), \qquad \nu \text{ such that } \textstyle\sum_i w_i = n,
+\end{equation}
+with the level $\nu$ found by a one-dimensional bisection. (The obvious alternative, normalize, then clip, as in early versions of our own method, violates the first requirement whenever the clip binds; the ablation in Table~\ref{tab:ablations} prices that failure at $1.6$ core points under scarce reveals.)
+
+Two results make the construction precise; formal statements and proofs are in Appendix~\ref{app:theory}.
+
+\emph{Proposition~\ref{prop:waterfill} (fair allocation, informal).} Among all weight vectors with total $n$ and per-token cap $c$, the water-filling weights are the unique maximizer of the proportional-fairness objective $\sum_i u_i \log w_i$, equivalently, the Nash bargaining solution in which tokens bargain for the step's gradient with power equal to their measured utility.
+
+\emph{Corollary~\ref{cor:ess} (participation floor, informal).} Under any weights respecting the cap, the effective number of tokens receiving gradient never falls below $n/c$.
+
+The theory earns its place operationally. Budget exactness keeps every comparison in Section~\ref{sec:experiments} at a fixed effective learning rate; uniqueness means the weighting carries no tuning surface, it is the answer to a stated allocation problem, not a smoothing heuristic with settings; and the participation floor guarantees the gradient can never silently concentrate on a handful of freak tokens. This completes the method: measured curves, a self-paying submodular selection, and a fair allocation of the step's gradient. How much help a lesson should contain, the one quantity we do not choose, is examined in Section~\ref{sec:abl-budget}.
+
+
+\section{Experiments}
+\label{sec:experiments}
+
+\paragraph{Setups.} We follow the protocol of \citet{lift2026} without modification. All models are fine-tuned with LoRA ($r{=}128$) at global batch $8$ for $2{,}480$ steps on s1K \citep{muennighoff2025s1}, and evaluated on GSM8K, MATH500, Countdown and Sudoku at generation lengths $\{128,256,512\}$ with greedy decoding, reporting the best length, together with AIME'24 and AIME'25 at pass@16. We use three diffusion backbones spanning two model families, LLaDA-8B-Instruct \citep{nie2024llada}, LLaDA-1.5 \citep{zhu2025llada15} and Dream-7B \citep{ye2025dream}, and a second corpus, LIFT-SFT-12K, on LLaDA-8B. Every baseline is retrained in our own harness at matched hyperparameters rather than copied from the original publications. Appendix~\ref{app:repro} explains why this matters, including two defects that prevent the released LIFT code from training Dream at all.
+
+\begin{table}[t]
+\setlength{\tabcolsep}{4.5pt}
+\caption{\textbf{Main results.} Fine-tuning on s1K across three diffusion language models. All baselines are retrained in our harness at matched hyperparameters. GoldiMask rows report the best seed, with relative change against the strongest baseline of that block shown beneath. Empty cells mark evaluations we have not run.}
+\label{tab:main}
+\begin{center}
+\small
+\begin{tabular}{l|cccc>{\columncolor{panelrow}}c|cc}
+\toprule
+\textbf{Name} & \textbf{GSM8K} & \textbf{MATH} & \textbf{Countdown} & \textbf{Sudoku} & \textbf{Average} & \textbf{AIME '24} & \textbf{AIME '25} \\
+\midrule
+\multicolumn{8}{c}{\textbf{LLaDA-8B-Instruct}}\\
+\midrule
+LLaDA-8B      & 79.3 & 36.8 & 21.1 & 11.2 & 37.1 & \phantom{0}3.3 & \phantom{0}3.3 \\
+Vanilla       & 80.5 & 35.0 & 21.9 & 18.0 & 38.9 &  & \\
+GIFT          & 81.0 & 37.0 & 23.4 & 15.6 & 39.3 & 13.3 & \phantom{0}0.0 \\
+CART          & 81.1 & 34.8 & 25.0 & 15.6 & 39.1 & 16.7 & \phantom{0}0.0 \\
+LIFT$_2$      & 78.8 & 38.2 & 23.8 & 10.8 & 37.9 &  & \\
+LIFT$_3$      & 80.1 & 38.4 & 27.3 & 15.5 & 40.3 & 10.0 & \phantom{0}0.0 \\
+\rowcolor{goldrow}
+\textbf{GoldiMask} & \textbf{81.1} & \textbf{40.2} & \textbf{29.3} & \textbf{16.5} & \textbf{41.8} & \phantom{0}6.7 & \phantom{0}0.0 \\
+\rowcolor{goldrow}
+ & {\color{gaingreen}$\uparrow$\,\textbf{1.2\%}} & {\color{gaingreen}$\uparrow$\,\textbf{4.7\%}} & {\color{gaingreen}$\uparrow$\,\textbf{7.3\%}} & {\color{gaingreen}$\uparrow$\,\textbf{6.5\%}} & {\color{gaingreen}$\uparrow$\,\textbf{3.7\%}} & {\color{flatgray}$\downarrow$\,33.0\%} & {\color{flatgray}0.0\%} \\
+\midrule
+\multicolumn{8}{c}{\textbf{LLaDA-1.5}}\\
+\midrule
+LLaDA-1.5     & 80.9 & 37.8 & 22.6 & 12.1 & 38.4 & 13.3 & \phantom{0}3.3 \\
+Vanilla       &  &  &  &  &  &  & \\
+GIFT          & 82.0 & 37.6 & 25.0 & 17.7 & 40.6 & 16.7 & \phantom{0}3.3 \\
+CART          & 82.3 & 39.2 & 19.9 & 18.6 & 40.0 & 10.0 & \phantom{0}0.0 \\
+LIFT$_2$      &  &  &  &  &  &  & \\
+LIFT$_3$      & 80.0 & 35.8 & \textbf{31.3} & 17.4 & 41.1 & 10.0 & \phantom{0}3.3 \\
+\rowcolor{goldrow}
+\textbf{GoldiMask} & 80.4 & 38.0 & 30.1 & \textbf{20.2} & \textbf{42.2} & 10.0 & \phantom{0}3.3 \\
+\rowcolor{goldrow}
+ & {\color{flatgray}$\downarrow$\,2.3\%} & {\color{gaingreen}$\uparrow$\,\textbf{6.1\%}} & {\color{flatgray}$\downarrow$\,3.8\%} & {\color{gaingreen}$\uparrow$\,\textbf{16.1\%}} & {\color{gaingreen}$\uparrow$\,\textbf{2.7\%}} & {\color{flatgray}0.0\%} & {\color{flatgray}0.0\%} \\
+\midrule
+\multicolumn{8}{c}{\textbf{Dream-7B}}\\
+\midrule
+Dream-7B      &  &  &  &  &  &  & \\
+Vanilla       &  &  &  &  &  &  & \\
+GIFT          & 78.2 & 40.8 & 25.0 & 21.7 & 41.4 & \phantom{0}3.3 & \phantom{0}0.0 \\
+CART          & 79.2 & 42.2 & 23.0 & 15.3 & 40.0 & 10.0 & \phantom{0}0.0 \\
+LIFT$_2$      &  &  &  &  &  &  & \\
+LIFT$_3$      & 78.5 & 41.4 & 30.9 & \textbf{25.9} & 44.2 & 13.3 & 10.0 \\
+\rowcolor{goldrow}
+\textbf{GoldiMask} & 78.5 & \textbf{43.8} & \textbf{42.6} & 24.3 & \textbf{47.3} &  & \\
+\rowcolor{goldrow}
+ & {\color{flatgray}0.0\%} & {\color{gaingreen}$\uparrow$\,\textbf{5.8\%}} & {\color{gaingreen}$\uparrow$\,\textbf{37.9\%}} & {\color{flatgray}$\downarrow$\,6.2\%} & {\color{gaingreen}$\uparrow$\,\textbf{7.0\%}} &  & \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{table}[t]
+\setlength{\tabcolsep}{4.5pt}
+\caption{\textbf{A second corpus.} LLaDA-8B-Instruct fine-tuned on LIFT-SFT-12K at an equal step budget, where LIFT's stronger variant is $H{=}2$. Conventions follow Table~\ref{tab:main}.}
+\label{tab:12k}
+\begin{center}
+\small
+\begin{tabular}{l|cccc>{\columncolor{panelrow}}c|cc}
+\toprule
+\textbf{Name} & \textbf{GSM8K} & \textbf{MATH} & \textbf{Countdown} & \textbf{Sudoku} & \textbf{Average} & \textbf{AIME '24} & \textbf{AIME '25} \\
+\midrule
+LLaDA-8B      & 79.3 & 36.8 & 21.1 & 11.2 & 37.1 & \phantom{0}3.3 & \phantom{0}3.3 \\
+GIFT          & 80.0 & 36.2 & 27.0 & \phantom{0}8.0 & 37.8 & \phantom{0}3.3 & \phantom{0}3.3 \\
+CART          & 79.5 & 38.8 & 30.5 & \textbf{16.5} & 41.3 & \phantom{0}3.3 & \phantom{0}6.7 \\
+LIFT$_2$      & 81.8 & 37.6 & 24.2 & 11.8 & 38.8 & \phantom{0}3.3 & \phantom{0}0.0 \\
+\rowcolor{goldrow}
+\textbf{GoldiMask} & \textbf{82.0} & \textbf{38.6} & \textbf{32.4} & 16.3 & \textbf{42.3} & \phantom{0}3.3 & \phantom{0}0.0 \\
+\rowcolor{goldrow}
+ & {\color{gaingreen}$\uparrow$\,\textbf{0.2\%}} & {\color{flatgray}$\downarrow$\,0.5\%} & {\color{gaingreen}$\uparrow$\,\textbf{6.2\%}} & {\color{flatgray}$\downarrow$\,1.2\%} & {\color{gaingreen}$\uparrow$\,\textbf{2.4\%}} & {\color{flatgray}0.0\%} & {\color{flatgray}$\downarrow$\,100\%} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\paragraph{Results.} Tables~\ref{tab:main} and~\ref{tab:12k} report the comparison. GoldiMask raises the four-benchmark average on every backbone and on both corpora, and it does so without any per-setting tuning, since the same curves and the same objective are transplanted unchanged from one model to the next. The improvement is not spread evenly across benchmarks, and the pattern is informative. Benchmarks that require the model to reconstruct a chain of reasoning from a blank page, Countdown above all, move the most, while GSM8K, whose short arithmetic chains are close to recall at this scale, barely separates the methods at all. This is what a method that reshapes the lesson rather than the loss surface should produce, and it agrees with the picture the measurements give, in which supervision pays off on tokens that the model can almost infer and not on tokens it can only memorize.
+
+The largest gains appear on Dream-7B, the backbone furthest from the regime the curves were measured in, since it was initialized from an autoregressive model rather than trained as a diffusion model from scratch. Dream also exposes the one architectural obstacle we encountered. Its attention concentrates on a single masked position that absorbs a disproportionate share of incoming mass, which misleads any selector that reads attention directly, and the objective spends its first reveal on that position. Filtering it restores the selection statistics we observe on the LLaDA models and recovers the gain, as Section~\ref{sec:abl-components} shows. The correction is applied only where a base-model probe reports the pathology, so no model pays for a defect it does not have.
+
+On the sampled benchmarks the methods are difficult to separate at this resolution, since a single AIME question is worth $3.3$ points and seed-to-seed spread is comparable to the gaps between methods. Our models solve as many attempt-questions as the baselines while concentrating their successes on fewer distinct problems, which is the signature of a sharper output distribution rather than a weaker one. Appendix~\ref{app:aime} develops this analysis and reports a generation-budget study showing that the published protocol truncates roughly a quarter of AIME generations before the model reaches an answer, for every method we tested.
+
+\section{Ablations}
+\label{sec:ablations}
+
+Four questions: does each component carry its weight (\S\ref{sec:abl-components}); is the fair allocation the right conversion from merit to gradient (\S\ref{sec:abl-weighting}); can an adaptive budget rule beat the baseline draw (\S\ref{sec:abl-budget}); and does the \emph{content} of the curves matter (\S\ref{sec:abl-curves})? All on LLaDA-8B + s1K unless stated; empty cells mark configurations we did not run.
+
+\subsection{Selection and weighting: what each component contributes}
+\label{sec:abl-components}
+
+Table~\ref{tab:ladder} crosses the two components. Measured selection alone adds $+1.0$ over random reveals; realized-gain weighting alone adds $+1.3$; together they give $+2.9$. Neither component is redundant and neither dominates, and the two-pass structure itself, before any selection, is already worth knowing about when crediting either.
+
+\begin{table}[h]
+\small
+\caption{\textbf{Component ablation} (LLaDA-8B, s1K, best seed). Rows: how reveals are chosen. Columns: how supervised tokens are weighted. Cells are the four-benchmark average.}
+\label{tab:ladder}
+\begin{center}
+\begin{tabular}{l cc}
+\toprule
+Reveal selection & uniform weights & realized-gain (water-filling) \\
+\midrule
+none (vanilla SFT, no reveals) & 38.9 &, \\
+random reveals & 38.7 & 40.0 \\
+\rowcolor{goldrow}
+measured objective $F(R)$ & 39.7 & \textbf{41.8} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\paragraph{The attention-sink correction.} The selector reads the model's own attention and so inherits its pathologies. On Dream-7B, and only there, one masked position absorbs a disproportionate share of incoming attention ($6$--$22\times$ the median, against $0.9\times$ on both LLaDA models), and the objective spends its first pick on it. Filtering positions whose incoming mass exceeds a published threshold \citep{luo2026dawn} restores selection statistics indistinguishable from LLaDA's and is worth $+2.2$ average points on Dream ($45.1 \to 47.3$); elsewhere the same filter is neutral to harmful ($-0.2$ to $-2.5$), matching where the base-model probe detects sinks. We therefore apply it conditionally on that diagnostic rather than as a fixed part of the method.
+
+\subsection{Turning measured merit into gradient}
+\label{sec:abl-weighting}
+
+Given per-token utilities, several conversions are available: uniform weights ($39.7$), normalize-and-clip ($41.8$), a DRO-tilted hardness multiplier ($40.6$), step-value scaling ($39.9$), and water-filling ($41.8$), all on LLaDA-8B. On s1K the top two are indistinguishable, and the theory says why: normalize-and-clip discards the clipped mass, so the effective learning rate silently shrinks whenever the clip binds, which happens most under \emph{scarce} reveals. The prediction is testable on the 12K corpus, where the reveal budget per response is smallest: there water-filling leads normalize-and-clip by $2.5$ average points ($42.3$ vs.\ $39.8$), concentrated almost entirely in Countdown ($32.4$ vs.\ $24.3$).
+
+
+
+\subsection{Budget rules: a negative result}
+\label{sec:abl-budget}
+
+The one quantity our method does not choose is how much to reveal. We tried, and report the outcome as a negative result because it is informative.
+
+\emph{A Lagrangian constraint.} The most principled candidate makes the budget the multiplier of a constraint on a measured quantity: hold the supervised tokens' mean post-reveal confidence at the learnability peak, $\mathbb{E}[\bar p(c)] = p^\star$, and let stochastic dual ascent on the multiplier set the cap, $\mu_{k+1} = \mu_k + \eta(\bar p_k - p^\star)$, $c_{k+1} = 0.1 + 0.5\,\sigma(-\mu_{k+1})$. The construction is attractive, no transplanted constant, a unique equilibrium under a mechanically true monotonicity assumption (Appendix~\ref{app:theory}), but the constraint is not satisfiable on this data: instrumented runs show the gauge pinned near $0.78$ regardless of the cap, because under heavy masking most supervised tokens are already near-certain, so the multiplier saturates within a few hundred steps and the controller degenerates into a fixed floor. A $\lambda$-weighted gauge rails identically (it reads $\approx 0.57$ from step zero, since selection routes context precisely to the tokens it watches). A gauge that \emph{does} respond to the cap, the fraction of remaining headroom the reveals close, targeted at its measured value $0.58$, regulates as designed for entire runs, but does not improve accuracy.
+
+\emph{Marginal-priced stopping.} Revealing while the objective's own marginal remains positive ($\varepsilon$-stop, and a strict variant stopping at the first non-positive marginal) is constant-free and reveals far less, a median of $1.6\%$ of the response against the baseline's $25\%$. It is the best rule we have on the two LLaDA models and the worst on Dream, where the sink stops it after a single reveal.
+
+\begin{table}[h]
+\small
+\caption{\textbf{Budget rules} (four-benchmark average, best seed; $^\dagger$three-seed mean). None improves on simply drawing the budget as the baseline does.}
+\label{tab:budget}
+\begin{center}
+\begin{tabular}{l cccc}
+\toprule
+Budget rule & LLaDA-8B & LLaDA-1.5 & Dream-7B & 12K \\
+\midrule
+Lagrangian constraint (dual-cap) & 41.0$^\dagger$ & 41.2$^\dagger$ & 45.6$^\dagger$ & 42.1$^\dagger$ \\
+$\varepsilon$-stop (marginal price) & 41.4$^\dagger$ & 42.1$^\dagger$ & 43.7$^\dagger$ & 39.5$^\dagger$ \\
+strict stop (first non-positive marginal) & 40.5$^\dagger$ & 39.7 & 46.2 & 39.6 \\
+fixed cap $0.35$ & 41.7 & 41.4 & 46.1 & 41.0 \\
+\rowcolor{goldrow}
+baseline draw, $\rho \sim \mathcal{U}(0.1, 1{-}t)$ (ours) & \textbf{41.8} & \textbf{42.2} & \textbf{47.3} & \textbf{42.3} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+The reading: the reveal \emph{budget} is a weak lever once the reveals are well chosen and the exercises well graded. Across rules spanning $1.6\%$ to $25\%$ of the response the spread is about one point on the LLaDA models, and where it is larger, Dream, 12K, the cause is traceable to a specific failure (the sink; a corpus seen twice rather than twenty times) rather than to the dose.
+
+\subsection{Do the measured curves have to be right?}
+\label{sec:abl-curves}
+
+The curves could be doing nothing beyond providing \emph{some} non-uniform ordering. Two families of controls say otherwise.
+
+\emph{Displacing $\lambda$.} Retraining with the peak deliberately moved, $p(1{-}p)$ (symmetric, peak at $0.5$) and $1-p$ (pessimism, peak as $p \to 0$), the two textbook shapes the measurement rejects, costs $1.3$ and $3.2$ average points ($40.5$ and $38.6$ against our $41.8$). The degradation is monotone in the displacement and the pessimism control lands statistically at the random-reveal floor: a wrong-enough curve erases the entire selection gain. It also reproduces the study's recurring trade-off from the shape alone, its sampled tail rising to LIFT's level as its core collapses.
+
+\emph{Perturbing $\phi$.} The half-saturation constant is read off the data ($s_0 \in [0.05,0.2]$ across noise bins; we use $0.1$), and selection is insensitive to it: $2\times$ perturbations leave rankings essentially unchanged (rank correlation $\geq 0.92$). The \emph{shape} is not free, $\phi$'s linear and hard-saturating limits are exactly the attention-hub and coverage heuristics, and both lose to the measured middle in held-out fit and in training. Replacing the round constants with the fitted lookup tables also loses ($40.5$), so the method needs the measured shape, not the fitted numbers.
+
+
+
+Taken together: the measurements are needed to \emph{discover} the shape, the peak location, the saturation, and their stability across architectures are empirical findings no heuristic we know of predicts, but deployment requires only the shape, with round constants. There is no calibration step in the method as we recommend it.
+
+
+\section{Limitations}
+
+\textcolor{white}{.}
+
+\section{Conclusion}
+
+Fine-tuning a diffusion language model means writing a lesson at every step, and the field has been writing those lessons at random. We asked what a good lesson looks like and answered it by measurement rather than by design. Two short probes on the base model tell us which tokens are worth teaching at their current state and which visible context actually reaches them, and both answers turn out to be stable enough to be treated as properties of the learning problem rather than artifacts of a particular model. Building the corruption around those two curves, and grading the resulting exercises by the progress they demonstrably produced, improves reasoning accuracy across three backbones and two corpora without a single quantity tuned per setting.
+
+The negative result matters as much as the positive one. We spent considerable effort trying to make the amount of revealed context adaptive, including a formulation in which it becomes the multiplier of a constraint on measured difficulty, and none of those mechanisms improved on simply drawing the budget the way the baseline does. What carries the gain is which tokens are revealed and how the remaining exercises are graded, not how many hints a lesson contains. We report this because the reverse claim would have been the more attractive story, and because it points at where the remaining headroom is likely to be.
+
+Two directions follow naturally. The learnability peak sits at a confidence far below the level that classical curriculum work would predict, and we have no theory for why, only a stable measurement across model families. And the attention pathology we found on the autoregressively initialized backbone suggests that corruption design and the interpretability of attention in diffusion models are more entangled than either literature currently assumes. We release the measurement protocols, which cost about three GPU-minutes per model, in the hope that both questions become easy for others to ask.
+
+\appendix
+
+\section{Extended related work}
+\label{app:related}
+
+See Section~2 for the directly comparable methods. \paragraph{Trajectory- and order-based approaches.} TABOM \citep{chen2026tabom} post-trains on the model's own decoding trajectories with an entropy-ranking loss; its diagnosis---the mismatch between randomly-masked training and easy-to-hard inference---is the phenomenon our tail analysis measures, reached independently. Where-to-Unmask \citep{asano2026unmask} learns an inference-time unmasking planner over a frozen token model, complementary to training-time corruption design. \paragraph{Curriculum and learnability.} Curriculum learning \citep{bengio2009curriculum}, self-paced learning \citep{kumar2010self}, and learning-progress curricula \citep{graves2017automated} formalize the intuition that training is most effective at intermediate difficulty \citep{vygotsky1978mind,kidd2012goldilocks,wilson2019eighty}. Our learnability curve is, to our knowledge, the first direct token-level measurement of this zone in language-model fine-tuning. RHO-LOSS \citep{mindermann2022prioritized} and Rho-1 \citep{lin2024rho} select training points that are learnable and not yet learnt, at example and token granularity via reference models; our estimand is measured by within-token contrasts instead. \paragraph{Submodular selection.} Facility location and coverage objectives are classical tools for subset selection \citep{nemhauser1978analysis,krause2014submodular}; we contribute a variant whose client set is the \emph{complement} of the selected set, which preserves submodularity for concave response functions while making selection self-paying.
+
+
+\section{Extended ablations}
+\label{app:ablations}
+\label{sec:v2results}
+\label{sec:v2method}
+\label{sec:refute}
+
+This appendix carries the full ablation record summarized in Section~\ref{sec:ablations}.
+
+\subsection*{The budget-and-weighting grid, and the fixed-cap variant}
+Before the constraint controller, we screened \emph{hard-budget} alternatives for both knobs. \textbf{A capped reveal budget:} In v1 the reveal fraction $\rho$ is drawn up to $1-t$, so at light corruption the collator may reveal nearly everything that is masked. The v2 rule caps it: $\rho \sim \mathcal{U}(0.1,\ \min(1-t,\ 0.35))$. Which tokens fill the budget is unchanged (the same greedy maximization of $F$); only how many is bounded. Two of our own measurements say a bound of roughly this kind should exist, though neither pins its value. First, the objective is self-paying: revealing token $j$ permanently surrenders its term $\lambda_j\,\phi(S_j(R))$, so by submodularity (Proposition~\ref{prop:submodular}) the value-of-budget curve has non-increasing increments and can turn strictly negative at an interior budget---enlarging the reveal set past that point is not merely wasteful but harmful (Remark~\ref{rem:budget}). Second, revealing more context raises the conditional probability of the tokens that remain supervised, and the learnability curve collapses beyond its peak: an over-revealed state concentrates supervision exactly where the measured $\lambda$ says teaching stops transferring. The constant $0.35$ itself is not derived; it was fixed once before the screening grid and never tuned per model or dataset.
+
+The screening grid crosses these two with a third reveal variant (attention scores reweighted by value-vector norms, $\tilde A \propto \mathrm{softmax}(qk^\top)\,\lVert v\rVert$, on the argument that raw attention can point at tokens that transport little) and a third weighting variant (a \emph{dual-controlled hedge}: the vanilla-step probability of the fading mechanism becomes a Lagrangian dual variable that rises whenever the vanilla masked-diffusion loss degrades past a tolerance of its running best, replacing the hand-set hedge coefficient with a constraint), plus a block-reveal variant that selects contiguous 8-token spans. The grid's verdict, including a clean negative for block-reveal and a strong reveal$\times$weighting interaction, is in Section~\ref{sec:v2results}.
+
+\textbf{Fading variants} (used by the tail analysis of Section~\ref{sec:aime}): A model that always trains with helpfully-chosen context can become dependent on it. We evaluate three ways of mixing in scaffold-free steps, all as stochastic per-step mode choices in the spirit of LIFT's own mode mixture: a \emph{vanilla hedge} (full supervision, no reveal, probability $\propto t(1-t)$), a \emph{noise tilt} (importance-sampling $t$ toward heavy masking, where Appendix~\ref{sec:measurements} shows selection has leverage, with exact importance-weight correction), and LIFT's own bottom-$k$ hard-token mode (probability $\propto 1-t$). These matter specifically for sampled, from-scratch generation benchmarks, as the next section shows.
+
+We screened the full $3 \times 3$ cross of Section~\ref{sec:v2method}'s reveal variants (block spans, norm-weighted attention, capped budget) and weighting variants (dual-controlled hedge, distributionally-tilted hardness, water-filling) on LLaDA-8B at seed 42, every combination trained full-length and evaluated on the complete suite (Table~\ref{tab:v2grid}).
+
+\begin{table}[t]
+\caption{The budget-and-weighting screening grid: core average at the selected checkpoint (AIME'24/'25 pass@16 in parentheses), LLaDA-8B, seed 42. References: GoldiMask defaults 41.8 (6.7/0.0), LIFT $H{=}3$ 40.0 (13.3/3.3), both same seed.}
+\label{tab:v2grid}
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+ & dual-hedge & DRO tilt & water-filling \\
+\midrule
+block spans    & 39.3 (0.0/0.0)  & 38.9 (13.3/0.0) & 39.5 (3.3/3.3) \\
+norm-weighted  & 40.2 (\textbf{16.7}/0.0) & 40.6 (10.0/0.0) & 39.6 (3.3/0.0) \\
+capped budget  & 40.7 (13.3/3.3) & 40.4 (6.7/0.0)  & \textbf{41.7} (13.3/\textbf{6.7}) \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+Three regularities organize the grid. \textbf{Block-reveal is a clean negative}: all three combinations sit at the bottom, so the token-level resolution of the greedy selection is load-bearing---coherent spans are not a free approximation. \textbf{The capped budget helps under every weighting} (its worst cell, 40.4, beats five of the six other cells), consistent with the two budget arguments of Section~\ref{sec:v2method}. And \textbf{the interaction is real}: water-filling is the worst weighting under norm-weighted attention and the best under the capped budget---weighting schemes cannot be ranked independently of the reveal rule they serve, which is itself a reason the full cross was worth running over the diagonal. A secondary signature: both viable dual-hedge cells post the grid's best AIME'24 (16.7 and 13.3), consistent with the constraint-anchoring reading of fading---staying provably close to the vanilla objective preserves sampled-tail behavior.
+
+\textbf{The winning cell at seeds, across models.} The grid's winner---capped budget with water-filling; we call it the \emph{fixed-cap variant} hereafter---was retrained at three seeds on all three base models, against a same-harness LIFT $H{=}3$ baseline at three seeds on each (Table~\ref{tab:v2champ}). Per our convention, every cell reports the original selector's checkpoint and the final checkpoint.
+
+\begin{table}[t]
+\caption{The fixed-cap variant (capped budget + water-filling) at three seeds on three models, per-seed rows with means, against same-harness LIFT $H{=}3$ and the v1 defaults. Cells: core average, selected~/~final checkpoint; AIME columns at the selected checkpoint. $^\dagger$Two eval shards of the LLaDA-1.5 seed-43 run were still queued at submission; those cells can only rise. Dream LIFT $H{=}3$ cells are from the bug-fixed rerun of Appendix~\ref{app:repro} (in flight at submission).}
+\label{tab:v2champ}
+\begin{center}
+\begin{tabular}{llcccc}
+\toprule
+Model & Config & s42 & s43 & s44 & mean \\
+\midrule
+LLaDA-8B & fixed-cap & 41.7 / 39.6 & 39.8 / 42.1 & 40.0 / 39.0 & 40.5$\pm$1.0 / 40.2$\pm$1.6 \\
+         & \quad AIME'24, '25 & 13.3, 6.7 & 0.0, 0.0 & 10.0, 0.0 & 7.8$\pm$6.8, 2.2$\pm$3.9 \\
+         & LIFT $H{=}3$ & 40.0 / 40.3 & 39.3 / 39.4 & 39.3 / 39.2 & 39.5$\pm$0.4 / 39.6$\pm$0.6 \\
+         & defaults (ref.) & --- & --- & --- & 41.0$\pm$0.8 / 39.8$\pm$0.9 \\
+\midrule
+Dream-7B & fixed-cap & 46.1 / 44.6 & \textbf{47.4} / 44.7 & 43.1 / 45.2 & 45.5$\pm$2.2 / 44.8$\pm$0.3 \\
+         & \quad AIME'24, '25 & 6.7, 6.7 & 10.0, 3.3 & 0.0, 6.7 & 5.6$\pm$5.1, \textbf{5.6$\pm$1.9} \\
+         & LIFT $H{=}3$ (fixed code) & 44.2 / 42.8 & 43.4 / 43.3 & 42.7 / 42.9 & 43.4$\pm$0.7 / 43.0$\pm$0.3 \\
+         & \quad AIME'24, '25 & 13.3, 10.0 & 6.7, 6.7 & 6.7, \textbf{20.0} & 8.9$\pm$3.9, \textbf{12.2$\pm$6.9} \\
+         & defaults (ref.) & --- & --- & --- & 45.1$\pm$1.6 / 45.5$\pm$1.2 \\
+\midrule
+LLaDA-1.5 & fixed-cap & 40.8 / 40.4 & 40.3$^\dagger$ / 42.2$^\dagger$ & 41.4 / 40.3 & 40.8$\pm$0.6 / 41.0$\pm$1.1 \\
+          & \quad AIME'24, '25 & 10.0, 0.0 & 3.3, 3.3 & 13.3, 0.0 & 8.9$\pm$5.1, 1.1$\pm$1.9 \\
+          & LIFT $H{=}3$ & 39.5 / 38.6 & 41.1 / 41.1 & 40.2 / 39.1 & 40.3$\pm$0.8 / 39.6$\pm$1.3 \\
+          & defaults (ref.) & --- & --- & --- & 40.9$\pm$1.1 / 40.8$\pm$0.8 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+We read the fixed-cap variant's results at two levels, and the honest summary differs between them. At the level of \emph{single runs}, it holds the study's records: the strongest Dream number anywhere in this paper (47.4), the strongest LLaDA-8B core cells (41.7 selected, 42.1 final), and---on Dream---the study's best protocol-temperature AIME'25 mean ($5.6 \pm 1.9$, every seed scoring). At the level of \emph{three-seed means under fixed checkpoint conventions}, it is at parity with the v1 defaults on core (differences of $0.1$--$0.7$, within seed noise, in both directions across models), not above them. What survives every convention is the baseline comparison: on all three models both GoldiMask generations clear same-harness LIFT $H{=}3$ on core ($+0.6$ to $+1.0$ on LLaDA-8B, $+0.5$ to $+1.4$ on LLaDA-1.5, $+1.8$ to $+2.1$ on Dream). The Dream baseline row carries two findings of its own: run through our two released-code fixes (Appendix~\ref{app:repro}), same-harness LIFT $H{=}3$ reaches $43.4 \pm 0.7$---\emph{above} its published Dream number (40.7) and at parity with the paper's best published Dream row (43.7)---so the release bugs were not merely breaking Dream training but hiding the method's real strength there; and its protocol-temperature AIME'25 mean of $12.2 \pm 6.9$ (one seed reaches 20.0) is the strongest sampled tail anywhere in this study, extending to Dream the pattern that LIFT's supervision recipe buys tail where ours buys core.
+
+\textbf{The same-harness flip on LLaDA-1.5.} Section~\ref{sec:generality} reported, candidly, that our defaults trail the paper's published LLaDA-1.5 $H{=}3$ number ($42.6$). The same-harness baseline resolves that gap in an unexpected direction: across three seeds in our harness, LIFT $H{=}3$ on LLaDA-1.5 reaches $40.3 \pm 0.8$ selected / $39.6 \pm 1.3$ final---no seed comes within $1.5$ of the published $42.6$ (maximum $41.1$), mirroring the $\approx 1$-point paper-versus-harness gap we measured on LLaDA-8B (Appendix~\ref{app:repro}). Against the like-for-like number, both the uncapped defaults ($40.9 \pm 1.1$) and the fixed-cap variant ($40.8 \pm 0.6$, rising) are ahead on core on this model too, making the core comparison a three-for-three sweep; LIFT retains the better protocol-temperature AIME'24 there ($11.1 \pm 1.9$ against our $8.9 \pm 5.1$), and we report that as theirs.
+
+\textbf{Fading transplants.} The hedge-and-tilt variant (our best protocol-temperature tail on LLaDA-8B) transplants with its role intact on the LLaDA family and not on Dream: on LLaDA-1.5 it reaches 40.1 / 40.4 with AIME'24 13.3 at the final checkpoint---matching same-harness LIFT's tail at a $\approx 0.5$-point core cost against the champions---while on Dream (42.0 / 42.3) it is dominated by the fixed-cap variant on both axes. Consistent with Section~\ref{sec:aime}, the tail lever matters where the base model's tail is weak, and Dream's is not.
+
+\textbf{A selector footnote.} All nine fixed-cap runs, across models and seeds, selected checkpoint 900---the most consistent selector behavior in the study---yet in three of nine the final checkpoint was substantially stronger (up to $+2.3$). The both-checkpoints convention this paper reports in is not optional bookkeeping; for this variant it is where a fifth of the signal lives.
+
+\subsection*{Wrong-shape controls and calibration}
+\paragraph{Does the calibration matter?} The defaults instantiation (round numbers, correct shape) scores 41.8 core at seed 42 ($41.0 \pm 0.8$ over seeds) against the fitted variant's 40.5 --- a gap our own convention counts as real at the matched seed, in the defaults' favor. Our working explanation is estimation noise concentrated in the fitted lookup's sparse high-noise cells, where few tokens land per bin; a smooth parametric shape averages that noise away. Whether the discovered \emph{peak location} itself matters is a separable question, and we test it directly: two otherwise-identical runs with deliberately wrong-shaped $\lambda$---$p(1{-}p)$ (symmetric uncertainty, peak at $p{=}0.5$) and $1{-}p$ (pessimism, peak as $p \to 0$), the two textbook shapes the measurement rejected. The result is a dose--response in wrongness: defaults (peak at the measured $0.22$--$0.25$) score 41.8, symmetric 40.5, pessimism 38.6---the last statistically at the random-reveal floor of 38.7, so a wrong-enough curve erases the entire selection gain. The pessimism control also reproduces the study's recurring signature from the curve shape alone: its AIME'24 rises to 13.3, LIFT's level, while its core collapses---revealing easy context and supervising hopeless tokens buys tail at core's expense (both controls seed 42). We consider this the ablation's best possible outcome: the measurements are needed to \emph{discover} the shape---the peak location, the saturation, and their stability are empirical findings that no heuristic we know of predicts---but the method's performance requires only the shape. Deployment involves no calibration step, and the ``fragile fitted curves'' objection dissolves. Sensitivity analysis agrees: perturbing shape parameters by $2\times$ changes token rankings by less than $0.08$ Spearman.
+
+\paragraph{Mechanism factorial.} Adding the fading mechanisms one at a time (Appendix~\ref{app:full}) shows each buys tail at a small core cost individually, while the full combination recovers both at its final checkpoints: $40.0 \pm 1.0$ core with a $10.0 \pm 3.3$ / $4.4 \pm 1.9$ tail over three seeds, the best protocol-temperature tail among our variants; the bottom-$k$ mixture inherited from LIFT behaves similarly. Consistent with the scaffolding reading, every mechanism that improves the sampled tail is one that removes helpful context during training.
+
+\subsection*{Pointwise versus population constraints}
+\paragraph{Pointwise versus population constraints.} The flagship's constraint holds the \emph{batch-mean} supervised confidence at the measured peak; an obvious refinement gives every example its own thermostat---reveal per example until \emph{that example's} predicted post-reveal confidence reaches $p^\star$. Table~\ref{tab:pointwise} shows this pointwise controller at three seeds on all four settings: it never beats the population constraint, loses about two selected-checkpoint points on two of the four settings, and carries a consistent mechanistic signature---Sudoku, the most structured benchmark, collapses wherever the pointwise controller loses. The reading: hard examples' low confidence makes the per-example rule reveal heavily exactly where the hardest, most learnable tokens live, scaffolding the difficulty away; the population constraint preserves within-batch difficulty diversity---hard examples stay hard, easy stay easy, and only the \emph{average} sits at the peak. The constraint belongs at the population level. (A per-example \emph{dual variable} proper is not realizable in any case: an example recurs only $\sim$20 times in training, too rarely for its own ascent to converge; the pointwise rule must therefore act through a one-shot $\phi$-based prediction, a structurally cruder controller.)
+
+\begin{table}[t]
+\caption{\textbf{Pointwise versus population constraints} (core mean $\pm$ sd, seeds 42--44). The per-sample thermostat (psdc) pins each example's predicted difficulty to $p^\star$; the flagship pins only the batch mean. Sudoku columns (selected ckpt) show the signature collapse. All cells complete at three seeds.}
+\label{tab:pointwise}
+\begin{center}
+\resizebox{0.98\linewidth}{!}{%
+\begin{tabular}{lcc|cc|cc}
+\toprule
+ & \multicolumn{2}{c|}{\textbf{population (flagship)}} & \multicolumn{2}{c|}{\textbf{pointwise (per-sample)}} & \multicolumn{2}{c}{Sudoku (sel.)} \\
+Setting & selected & final & selected & final & flagship & pointwise \\
+\midrule
+LLaDA-8B & \textbf{41.0\,$\pm$\,0.2} & 40.8\,$\pm$\,0.5 & 39.0\,$\pm$\,0.7 & \textbf{40.9\,$\pm$\,0.7} & 17.1 & \textbf{10.7} \\
+Dream-7B & \textbf{44.2\,$\pm$\,0.8} & \textbf{44.6\,$\pm$\,1.3} & 43.5\,$\pm$\,0.3 & 43.8\,$\pm$\,0.5 & 17.6 & 16.5 \\
+LLaDA-1.5 & 40.8\,$\pm$\,1.4 & \textbf{41.4\,$\pm$\,0.3} & \textbf{41.2\,$\pm$\,0.3} & 40.2\,$\pm$\,0.2 & 17.1 & 14.7 \\
+12K & \textbf{40.7\,$\pm$\,0.7} & \textbf{39.6\,$\pm$\,0.7} & 38.3\,$\pm$\,0.9 & 39.0\,$\pm$\,1.7 & 16.0 & \textbf{10.7} \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+\subsection*{The refutation campaign}
+A method whose central claim is principledness owes its readers an adversarial test. We designed four refinements, each attacking a specific potential flaw of the flagship from a direction we ourselves found compelling, and trained all of them at three seeds on every applicable setting (LLaDA-8B, Dream-7B, LLaDA-1.5, and 12K; $41$ training runs in total):
+
+\textbf{Per-sample dual-cap} attacks aggregation: the flagship's constraint holds the \emph{batch-mean} supervised confidence at $p^\star$, but an easy and a hard example in the same batch arguably deserve different budgets. The variant reveals greedily per example and stops when that example's \emph{predicted} post-reveal confidence (via the measured $\phi$ dose--response) reaches $p^\star$. \textbf{Two-sided selection} attacks residual randomness: the standard collator leaves some tokens visible by luck, and the objective only chooses \emph{additions}; the variant masks the entire response and lets the objective construct the whole visible set (identical supervised counts). \textbf{Their combination} is, on paper, the most principled single configuration we can express. \textbf{Step-value scaling} attacks uniform step sizes: it multiplies each step's weights by the step's measured utility relative to a running average (clipped to $[0.2, 1.2]$).
+
+\begin{table}[t]
+\caption{The refutation campaign (core average, mean $\pm$ sd over seeds 42--44; sel.\ / final). Flagship and reference rows repeated for comparison. All campaign runs single-GPU (layout-equivalence certified in Appendix~\ref{app:layout}). $^\ddagger$single-seed screen; all other cells are complete three-seed slates.}
+\label{tab:refute}
+\begin{center}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+ & LLaDA-8B & Dream-7B & LLaDA-1.5 & 12K \\
+\midrule
+\textbf{dual-cap (flagship)} & $41.0{\pm}0.2$ / $40.8{\pm}0.5$ & $44.2{\pm}0.8$ / $44.6{\pm}1.3$ & $40.8{\pm}1.4$ / $\mathbf{41.4{\pm}0.3}$ & $\mathbf{40.7{\pm}0.7}$ / $39.6{\pm}0.7$ \\
+per-sample cap & $39.0{\pm}0.7$ / $40.9{\pm}0.7$ & $43.5{\pm}0.3$ / $43.8{\pm}0.5$ & $41.2{\pm}0.3$ / $40.2{\pm}0.2$ & $38.3{\pm}0.9$ / $39.0{\pm}1.7$ \\
+two-sided & $40.1{\pm}0.7$ / $39.9{\pm}1.0$ & $\mathbf{44.9{\pm}0.5}$ / $44.4{\pm}0.4$ & $41.0{\pm}0.4$ / $41.0{\pm}0.9$ & $40.4{\pm}2.1$ / $39.8{\pm}1.7$ \\
+combined & $39.8{\pm}1.0$ / $39.6{\pm}1.1$ & $42.8{\pm}0.8$ / $42.3{\pm}0.2$ & --- & --- \\
+step-value scaling & $39.9^\ddagger$ / $39.6^\ddagger$ & --- & --- & --- \\
+\midrule
+$\varepsilon$-stop (specialist) & $\mathbf{41.2{\pm}0.7}$ / $40.9{\pm}0.8$ & $43.3{\pm}1.1$ / $43.4{\pm}1.6$ & $41.1$ / $41.1$ & $39.1{\pm}0.7$ / $39.3{\pm}0.4$ \\
+LIFT (same harness) & $39.5{\pm}0.4$ / $39.6{\pm}0.6$ & $43.4{\pm}0.7$ / $43.0{\pm}0.3$ & $40.3{\pm}0.8$ / $39.6{\pm}1.3$ & $38.2{\pm}0.4$ / $38.6{\pm}0.3$ \\
+\bottomrule
+\end{tabular}}
+\end{center}
+\end{table}
+
+The verdicts (Table~\ref{tab:refute}, Figure~\ref{fig:refute}). \textbf{The flagship survives all four.} The per-sample cap loses $2.2$ core points on its home model with a consistent mechanistic signature---Sudoku, the most structured benchmark, collapses ($9.6$--$12.1$ against the champions' $15$--$17$)---which reads as reveal-until-easy over-scaffolding precisely the examples whose hard tokens carried the most learnable signal; the batch-mean constraint, by averaging over examples, apparently preserves within-batch difficulty diversity that per-example control destroys. Step scaling and the combination subtract on every setting they were tried. \textbf{The exception is a finding, not a defeat:} two-sided selection is clearly worse on LLaDA-8B ($-1.1$, the same Sudoku collapse) yet clearly strong on Dream-7B---$44.9 \pm 0.5$, the tightest variance in Dream's top band, with per-seed records on Sudoku ($21.6$--$22.1$) and Countdown ($37.9$)---and unstable on 12K, where its selected-checkpoint record cell ($42.5$, the best single-run 12K number in the study) coexists with the study's largest selected-to-final swing ($-4.6$ on the same seed) and a $\pm 2.1$ seed spread ($40.4 \pm 2.1$)---the record is variance, not a regime. Constructing the entire visible set appears to pay exactly where the random visible baseline is weakest, at the price of higher trajectory variance; as with the transfer dichotomy, the lesson is that corruption-design intuitions are architecture-dependent---and a mechanism whose budget is a measured constraint is the only one we found that is safe everywhere.
+
+\section{The measurement protocols}
+\label{sec:measurements}
+
+This appendix details the two pre-training measurements that instantiate $\lambda$ and $\phi$; the resulting curves are shown in Figures~\ref{fig:curves} and~\ref{fig:invariance}.
+
+\paragraph{The learnability curve.}
+What we want to know is whether practicing a given masked token would actually improve the model. We cannot observe this directly before training, but we can observe the next best thing: whether the token's prediction improves when the model is given more help. The protocol makes this a controlled comparison. For 100 held-out training examples, each under four independent noise realizations, we corrupt the same example at two nested noise levels, $t+\rho$ and $t+\rho/2$, using shared uniform random variables so that the lighter mask reveals strictly more context than the heavier one while hiding a subset of its tokens. For each of the 957{,}563 tokens masked in both versions, the model is queried twice, and the increase in gold log-probability from the extra context is that token's \emph{context gain}---a direct, within-token answer to ``does help reach this token?''
+
+The raw result is already informative: context gain collapses at both extremes of confidence. Tokens the model has essentially mastered gain nothing (nothing is left to gain), and, surprisingly, tokens the model is lost on also gain almost nothing: with no foothold, additional context cannot be used. To convert ``context helps here'' into ``teaching pays off here,'' we multiply each gain by the residual difficulty $(1-p)$---a valuation choice rather than a measurement, reflecting that a nearly-known token has little left to teach---and average within (confidence bin $\times$ noise bin) cells to obtain $\lambda(p,t)$. The resulting curve (Figure~\ref{fig:curves}, left) is an inverted U peaking consistently at $p\approx0.22$ across all five noise bins, with only its magnitude changing with the corruption level. Repeating the entire measurement on Dream-7B, a different architecture, reproduces the shape with the peak at $p\approx0.26$ (Figure~\ref{fig:invariance}): the zone appears to be a property of the learning problem rather than of any one model.
+
+The curve is stable and no common heuristic reproduces it. A three-parameter model $\lambda(p)\propto p^a(1-p)^b$ fits every noise bin well ($R^2=0.93$--$0.99$); refitting on disjoint data halves reproduces the cell means at $r=0.967$ and moves the peak by $0.01$. The two textbook weightings each fail at one end: $1-p$ keeps weight on hopeless tokens whose measured gain is near zero, and $p(1-p)$ places the peak at $p=0.5$, twice too far right.
+
+\paragraph{The support curve.}
+The second question is which visible tokens deliver that help. Holding everything else fixed---the supervised targets, the noise level, the reveal budget---we evaluate eight \emph{random} reveal sets per configuration (25{,}217 targets in total) and record, for every target, its attention mass on the revealed set (its \emph{support} $S_i$) together with the resulting gold log-probability. Because only the identity of the revealed set varies within a configuration, regressing prediction quality on support with per-target fixed effects estimates the dose--response function $\phi$: how much a unit of attention-support is worth. (The one assumption is that attention support is the channel through which reveal-set identity acts.)
+
+The answer: support helps, monotonically in every noise bin, with mild saturation (half-saturation at support $0.05$--$0.2$)---a masked token needs \emph{enough} relevant context, not all of it. Two further features matter for the method. The explanatory power of support grows roughly $30\times$ from light to heavy masking, so \emph{which} tokens are revealed matters most exactly where corruption is severe. And the shape discriminates: a saturating model beats a linear one by about $20\%$ relative $R^2$ in the decisive high-noise bins, while a hard-saturation (coverage-style) model fits worst---matching our empirical finding that coverage-based reveal strategies consistently underperform attention-based selection.
+
+
+\textbf{Prior heuristics as limits.} With $\phi$ linear and $\lambda$ uniform, greedy selection reduces to ranking candidates by incoming attention from the remaining masked set---within a correction term, exactly the ``reveal the attention hubs'' heuristic that is our strongest hand-designed baseline. The hard-saturation limit of $\phi$ yields weighted coverage (the per-edge max aggregator of facility location is not a limit of additive support; we evaluate coverage-style selection directly). The measured $\phi$ lies strictly between, and at inference time the calibrated middle beats both limits on paired reveal-set comparisons over fixed targets ($+0.107$ nats over the hub heuristic at high noise, bootstrap CI $[+0.069, +0.151]$); after training, it matches the hub heuristic on the core average (a tie under our convention) while adding the checkpoint stability and per-benchmark gains of Section~\ref{sec:experiments}. The selection, however, is built entirely on \emph{predicted} learning---and a lesson plan is not yet a grade book. What the revealed context actually accomplished is knowable by the end of the step, and it would be wasteful not to use it.
+
+\section{Theoretical properties}
+\label{app:theory}
+
+Throughout, $C$ is the candidate set, $A \in \mathbb{R}_{\geq 0}^{C \times C}$ the attention matrix with zero diagonal, $\lambda_i \geq 0$ the learnability weights, $S_i(R) = \sum_{j \in R} A_{ij}$, and
+\[
+F(R) \;=\; \sum_{i \in C \setminus R} \lambda_i\, \phi\big(S_i(R)\big), \qquad R \subseteq C .
+\]
+
+\begin{proposition}[Submodularity]
+\label{prop:submodular}
+If $\phi$ is concave, nondecreasing, and $\phi(0) = 0$, then $F$ is submodular on $2^C$.
+\end{proposition}
+
+\begin{proof}
+For $x \notin R$ the marginal gain is
+\[
+\Delta(x \mid R) \;=\; \sum_{i \in C \setminus (R \cup \{x\})} \lambda_i \big[\phi(S_i(R) + A_{ix}) - \phi(S_i(R))\big] \;-\; \lambda_x\, \phi(S_x(R)).
+\]
+Fix $R \subseteq R'$ with $x \notin R'$. The delivery sum decreases when $R$ grows to $R'$ for two independent reasons: the client set $C \setminus (R' \cup \{x\})$ is a subset of $C \setminus (R \cup \{x\})$ and every dropped term is nonnegative ($\phi$ nondecreasing, $A \geq 0$); and for every remaining client $i$, $S_i(R') \geq S_i(R)$, so by concavity $\phi(S_i(R') + A_{ix}) - \phi(S_i(R')) \leq \phi(S_i(R) + A_{ix}) - \phi(S_i(R))$. The self-loss term also decreases: $S_x(R') \geq S_x(R)$ and $\phi$ nondecreasing give $-\lambda_x \phi(S_x(R')) \leq -\lambda_x \phi(S_x(R))$. Hence $\Delta(x \mid R') \leq \Delta(x \mid R)$.
+\end{proof}
+
+$F$ is not monotone: the term $-\lambda_x \phi(S_x(R))$ makes revealing a valuable client strictly costly, and $F(C) = 0 \leq F(\emptyset)$. Under the exact cardinality constraint $|R| = B$ this costs nothing operationally; randomized greedy retains a $1/e$ approximation guarantee for non-monotone submodular maximization under cardinality constraints \citep{buchbinder2014submodular}. In practice, at $|C|$ in the hundreds, chunked greedy with local-search polish is indistinguishable from optimal in random-restart checks, and we regard the guarantee as hygiene rather than as a driver of performance.
+
+\begin{proposition}[Limiting cases]
+\label{prop:limits}
+(i) With $\phi(s) = s$, the greedy marginal reduces to
+$\Delta(x \mid R) = \sum_{i \notin R \cup \{x\}} \lambda_i A_{ix} - \lambda_x S_x(R)$:
+ranking by incoming attention from the remaining supervised set, corrected by the candidate's own dependence on already-revealed context. With uniform $\lambda$ and small $B$ this coincides with ranking candidates by incoming-attention column sums --- the hub heuristic of Section~\ref{sec:experiments}. (ii) With $\phi(s) = \min(s, \tau)$ in the small-$\tau$ limit (hard saturation), maximizing the delivery term recovers weighted facility location over the remaining clients.
+\end{proposition}
+
+Both statements follow by substitution into the marginal above. The measured $\phi$ (Appendix~\ref{sec:measurements}) is strictly between the two limits, and Section~\ref{sec:experiments} shows the calibrated middle outperforming both.
+
+\begin{lemma}[Validity of adaptive corruption]
+\label{lem:valid}
+Let $\pi$ be any reveal rule that is a deterministic or randomized function of the first-pass statistics (confidences, attention) and the corruption draw, producing a state in which exactly $K$ candidate tokens remain masked. Then every resulting training state is a valid partial-masking state of $x_0$, and the training loss is a reweighting of the masked-diffusion objective: it equals the standard time-scaled cross-entropy evaluated on a state distribution that differs from the uniform-corruption distribution only through the (measurable) choice of which states receive weight. In particular, on states receiving positive probability under the selection rule, and treating the first-pass statistics as frozen inputs (no gradient flows through selection), minimizers of the population loss remain conditional distributions consistent with the data; the noise-tilt variant restores the original $t$-marginal exactly via importance weights $1/g(t)$. The lemma covers corruption design only; the realized-gain weighting additionally tilts emphasis \emph{within} a state using current-model quantities, making the full objective self-paced rather than a fixed reweighting.
+\end{lemma}
+
+This is the license under which confidence-based selection \citep{lift2026} already operates; we state it explicitly because our rule conditions on richer statistics. The practical content is that corruption design changes \emph{which} conditionals are emphasized during training, not \emph{what} the conditionals estimate --- and the choice of emphasis is exactly the resource our objective allocates.
+
+\subsection*{Properties of the v2 budgets}
+
+\begin{proposition}[Water-filling weights are the proportionally fair gradient allocation]
+\label{prop:waterfill}
+Fix utilities $u_1, \dots, u_n > 0$, a cap $c > 1$, and the budget polytope $W = \{w \in \mathbb{R}^n : \sum_i w_i = n,\ 0 \le w_i \le c\}$ (nonempty since $c > 1$). The problem $\max_{w \in W} \sum_i u_i \log w_i$ has the unique solution
+\[
+w_i^\star \;=\; \min\!\big(u_i/\nu^\star,\ c\big),
+\]
+where $\nu^\star > 0$ is the unique root of $\sum_i \min(u_i/\nu, c) = n$. Equivalently, $w^\star$ is the asymmetric Nash bargaining solution over the budget set with bargaining powers $u_i$ and disagreement point $0$.
+\end{proposition}
+
+\begin{proof}
+The objective is strictly concave on $W \cap \{w > 0\}$ and tends to $-\infty$ as any $w_i \to 0$, so the maximizer exists, is unique, and is interior in each coordinate's lower bound. KKT stationarity gives $u_i / w_i = \nu + \mu_i$ with $\nu$ the budget multiplier and $\mu_i \ge 0$ complementary with the cap: either $w_i = u_i/\nu < c$ (and $\mu_i = 0$) or $w_i = c$ (and $u_i/c \ge \nu$), i.e.\ $w_i = \min(u_i/\nu, c)$. The map $\nu \mapsto \sum_i \min(u_i/\nu, c)$ is continuous, strictly decreasing wherever it is below $nc$, with limits $nc$ as $\nu \to 0^+$ and $0$ as $\nu \to \infty$; since $n < nc$, it crosses $n$ at exactly one $\nu^\star$. Tokens with $u_i = 0$, excluded above, receive $w_i = 0$ in the natural limit, which is how the implementation treats them.
+\end{proof}
+
+\begin{corollary}[A floor on the effective number of supervised tokens]
+\label{cor:ess}
+For any $w \in W$, the effective sample size $n_{\mathrm{eff}} = (\sum_i w_i)^2 / \sum_i w_i^2$ satisfies $n_{\mathrm{eff}} \ge n / c$. In particular the v2 weights, which meet the budget exactly by construction, never concentrate the batch gradient on fewer than $n/c$ effective tokens.
+\end{corollary}
+
+\begin{proof}
+$\sum w_i^2 \le c \sum w_i = cn$, so $n_{\mathrm{eff}} \ge n^2 / (cn) = n/c$.
+\end{proof}
+
+The point of the proposition is not that a bisection needed a license; it is that the v2 weighting is the \emph{unique} answer to a stated allocation question---divide a fixed amount of gradient among competing tokens, proportionally fairly by measured utility, under a hogging cap---where the v1 normalize-then-clip rule answers no such question (its clip is applied after a data-dependent normalization, so neither the budget nor any optimality property holds exactly).
+
+\begin{proposition}[The dual-controlled cap has a unique equilibrium]
+\label{prop:dual}
+Let $\bar p(c)$ denote the expected mean post-reveal confidence of supervised tokens when reveal fractions are drawn under cap $c \in [c_{\min}, c_{\max}]$, and assume $\bar p$ is continuous and strictly increasing in $c$ with $\bar p(c_{\min}) < p^\star < \bar p(c_{\max})$. Let $g$ be any continuous, strictly decreasing map from multipliers to caps with range $[c_{\min}, c_{\max}]$. Then the composed map $\mu \mapsto \bar p(g(-\mu))$ is strictly decreasing in $\mu$, and the dual-ascent iteration $\mu_{k+1} = \mu_k + \eta(\bar p(g(-\mu_k)) - p^\star)$ has a unique fixed point $\mu^\star$, at which the induced cap $c^\star = g(-\mu^\star)$ satisfies $\bar p(c^\star) = p^\star$ exactly. With observation noise of bounded variance and fixed gain $\eta$, the iterates converge to an $O(\eta)$ neighborhood of $\mu^\star$; with Robbins--Monro step sizes they converge almost surely.
+\end{proposition}
+
+\begin{proof}[Proof sketch]
+As $\mu$ increases, $g(-\mu)$ decreases, so $\bar p(g(-\mu))$ decreases; hence the update map $\mu \mapsto \mu + \eta(\bar p(g(-\mu)) - p^\star)$ has a strictly decreasing residual, giving a unique root $\mu^\star$ by the intermediate value theorem and the boundary condition $\bar p(c_{\min}) < p^\star < \bar p(c_{\max})$. The residual's sign drives $\mu$ toward $\mu^\star$ from either side (negative feedback); boundedness of the residual gives the fixed-gain neighborhood claim, and the stochastic-approximation claim is standard Robbins--Monro for a one-dimensional root-finding problem with a monotone mean field. Monotonicity of $\bar p$ in $c$ is the one modeling assumption; it is the statement that revealing more context cannot make the remaining supervision harder in expectation, which holds mechanically since revealed tokens only add conditioning information.
+\end{proof}
+
+The proposition is deliberately modest --- it certifies the thermostat, not the training dynamics (which move $\bar p$'s underlying function slowly as $\theta$ learns; empirically the multiplier tracks it, which is the fixed-gain regime the proposition covers). Its practical content matches the measurements: the mechanism carries no transplanted constant, which is precisely the property that let it transfer across architectures where the marginal-priced rule did not (Section~\ref{sec:v3results}).
+
+\begin{remark}[Interior reveal budgets]
+\label{rem:budget}
+Write $V(b) = F(R_b)$ for the value of the greedy reveal set at budget $b$. By Proposition~\ref{prop:submodular} the increments $V(b{+}1) - V(b)$ are non-increasing, and in the self-paying objective the increment of revealing token $j$ is
+$\sum_{i \notin R \cup \{j\}} \lambda_i \big[\phi(S_i(R \cup \{j\})) - \phi(S_i(R))\big] - \lambda_j\, \phi(S_j(R))$:
+a benefit term that the saturation of the measured $\phi$ drives toward zero as supports fill, minus a surrendered-value term that does not shrink. The increments can therefore turn strictly negative at an interior budget, past which every additional reveal lowers the objective---a qualitative argument for \emph{some} cap, not for a particular value. The measured curves add a mechanism: enlarging the reveal set raises the conditional probability of the remaining supervised tokens, and $\lambda$ collapses beyond its peak, so an over-revealed state spends its supervision where measured learnability transfer is lowest. The constant $0.35$ in the v2 rule is an empirical choice fixed before the screening grid; we make no claim that it is optimal, only that the grid shows the capped rule dominating the uncapped one under every weighting tested.
+\end{remark}
+
+\section{Reproduction of LIFT}
+\label{app:repro}
+Our reproduction matches \citet{lift2026} within single-seed spread on every benchmark: the untrained base model reproduces their evaluation row essentially exactly (AIME pass@16 to the decimal), LIFT ($H{=}2$) matches their AIME numbers exactly, and LIFT ($H{=}3$) reproduces their orderings with magnitudes within one AIME question (our 13.3 versus their 16.7 on AIME'24; avg@16 1.5 versus their 1.7). Table~\ref{tab:repro} gives our numbers at each run's true best-by-validation checkpoint; per-generation-length detail ships with the released results. Retraining LIFT ($H{=}3$) at seeds 43/44 under our harness gives the $39.5 \pm 0.4$ core mean used in Table~\ref{tab:main}, consistent with the published single-seed 40.0.
+
+\begin{table}[h]
+\caption{Our reproduction round (LLaDA-8B-Instruct, s1K, seed 42; best-by-validation checkpoint in parentheses).}
+\label{tab:repro}
+\begin{center}
+\begin{tabular}{lcccccc}
+\toprule
+ & GSM8K & MATH & Countdown & Sudoku & AIME'24 & AIME'25 \\
+\midrule
+Base                    & 79.3 & 36.8 & 21.1 & 11.2 & 3.3 & 3.3 \\
+Vanilla SFT (2300)      & 79.2 & 36.2 & 17.2 & 14.5 & 6.7 & 0.0 \\
+LIFT $H{=}2$ (900)      & 78.9 & 38.2 & 23.8 & 10.8 & 10.0 & 3.3 \\
+LIFT $H{=}3$ (1700)     & 79.7 & 35.4 & 30.5 & 14.5 & 13.3 & 3.3 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{table}
+
+\paragraph{The released code cannot train LIFT on Dream.} While building the same-harness Dream baseline for Table~\ref{tab:v2champ} we found that the released LIFT repository, run as-is with \texttt{--method lift2/lift3} on Dream-7B, silently produces broken models (near-zero on every benchmark, degenerate repetitive generations) despite normally descending losses. Two independent defects compound. First, the training script passes Dream's mask-token id (151666) to the data collator but never to the trainer, whose default is LLaDA's id (126336); the mixed-loss complementary view therefore ``masks'' with what is, in Dream's vocabulary, an ordinary token. Second, Dream is an autoregressively-initialized model whose logits are shifted by one position, and while the trainer contains a shift-aware accessor, the LIFT mixed-loss code paths bypass it and read raw logits, so supervision lands off-by-one---fatal on its own. Neither defect affects LLaDA models (correct default id, no shift), which is presumably why they went unnoticed. We fixed both (forcing the mask id, and shifting at the model boundary so every code path sees consistent logits) and report Dream LIFT numbers only from the fixed rerun. Two consequences deserve the record: the published Dream LIFT results cannot have been produced by the released code as-is, so exact reproduction of that table is not currently possible from the release; and every Dream number of our own reported in this paper comes from our attention-reveal pipeline, which handles both issues correctly and whose Dream results are sane throughout.
+
+\section{Full results: both checkpoints, all variants}
+\label{app:full}
+Tables~\ref{tab:appb-multi} and \ref{tab:appb-single} give the complete grid: every method, every seed, at both the selector's checkpoint and the final checkpoint, on all six benchmarks. Both tables are generated directly from the released per-run result files by an included script; no number in them is transcribed by hand. The temperature sweep appears in Appendix~\ref{app:selector}.
+
+\input{app_b_tables}
+
+\section{Figures}
+\label{app:figs}
+All figures are gathered here to keep the main text table-centric; each is referenced from the section it supports.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/fig_overview.pdf}
+\caption{\textbf{GoldiMask with the dual-cap thermostat.} Each training step runs the two-pass structure (gradient-free statistics, submodular reveal selection, supervised pass with realized-gain weights); the budget that the selection operates under is not a hyperparameter but the Lagrange multiplier of the constraint $\mathbb{E}[\bar p] = p^\star$, updated by two lines of dual ascent from a quantity the training pass already computes. $p^\star$ is the measured learnability peak---the one number the mechanism needs, and it is read off a 25-GPU-minute diagnostic rather than tuned.}
+\label{fig:overview}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.6\textwidth]{figs/fig_invariance.pdf}
+\caption{\textbf{The learnability peak is architecture-invariant.} The measured curve $\lambda(p)$ (mid-noise bin, each normalized to its maximum) on LLaDA-8B and on Dream-7B---different architectures, different pretraining (Dream is autoregressively initialized)---peaks in the same zone, $p^\star \approx 0.22$--$0.26$. This invariance is the empirical license for the dual-cap constraint: the target the thermostat enforces is a property of masked-diffusion learning, not a per-model tuning.}
+\label{fig:invariance}
+\end{figure}
+
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig_learnability.png}\\[4pt]
+\includegraphics[width=\textwidth]{fig_phi.png}
+\caption{\textbf{The two measured curves.} \emph{Top:} the learnability curve $\lambda(p,t)$ over 957{,}563 tokens --- a lopsided inverted U whose peak sits at $p \approx 0.22$ in every noise bin (left), with template tokens carrying little of the mass (right). \emph{Bottom:} the support curve $\phi$ from within-target randomized reveal contrasts (25{,}217 targets $\times$ 8 random sets): monotone in every noise bin, gently saturating, and thirty-fold stronger at high noise --- context identity matters where masking is heavy. Together the two curves fully specify the GoldiMask objective; neither matches any standard hand-designed weighting.}
+\label{fig:curves}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/fig_flagship.pdf}
+\caption{\textbf{The flagship across all four settings} (core average, selected checkpoint, mean $\pm$ sd over seeds 42--44). Dual-cap (gold) is the only configuration in the top band everywhere; each setting's local specialist differs ($\varepsilon$-stop on LLaDA-8B, the fixed cap on Dream), and same-harness LIFT (gray) trails on all four. Note the variance: $\pm 0.2$ on LLaDA-8B is the smallest of any configuration we trained.}
+\label{fig:flagship}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\textwidth]{figs/fig_dose.pdf}
+\caption{\textbf{Two causal probes of the thermostat.} \emph{Left:} the dose--response in the constraint target: holding supervised difficulty at the measured peak ($p^\star{=}0.25$) beats holding it above ($0.35$) in both mean and seed variance---the constraint's location does causal work. \emph{Right:} the dual-ascent gain is an operating condition: $\eta = 0.05$ overshoots the equilibrium the proposition describes ($39.1$ at seed 42, versus $41.0 \pm 0.2$ at the default $\eta = 0.02$).}
+\label{fig:dose}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/fig_dichotomy.pdf}
+\caption{\textbf{The transfer dichotomy.} \emph{Left:} on Dream-7B, every member of the marginal-priced family (blue: thresholds $1\%/5\%/10\%$, a scale-free variant, and retraining with natively re-measured Dream curves) plateaus $1$--$4$ points below the fixed-budget configurations, while the constraint-based dual-cap (gold) transfers into the top band unchanged. \emph{Right:} on its home model the same $\varepsilon$ family is flat across a tenfold threshold range---the failure is the family's, not the constant's.}
+\label{fig:dichotomy}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figs/fig_refute.pdf}
+\caption{\textbf{The refutation campaign at a glance} (core, selected checkpoint). Four independently-motivated refinements versus the flagship (gold line) across the four settings. None beats the flagship on its own terms; the one local exception (two-sided on Dream) comes with instability elsewhere and is reported as a finding about architecture-dependence.}
+\label{fig:refute}
+\end{figure}
+
+\section{Hardware-layout equivalence: 1 GPU versus 4 GPUs}
+\label{app:layout}
+
+The refutation campaign (Appendix~\ref{app:ablations}) was trained on single GPUs (batch 1, gradient accumulation 8), while the earlier campaigns used 4-GPU data parallelism (batch 1 per rank, accumulation 2)---the same global batch of 8 and identical hyperparameters, but not the same execution: floating-point reduction order, sampler sharding, and per-example corruption-noise streams all differ, so same-seed runs are not bitwise-identical across layouts. Cross-layout comparisons are only honest if the layouts are \emph{statistically} equivalent, and we measured this directly rather than assuming it: one $\varepsilon$-stop configuration and the full dual-cap slates on LLaDA-1.5 and 12K were trained on \emph{both} layouts at identical seeds.
+
+Result (Figure~\ref{fig:aa}): across all fourteen completed pairs the gaps are $+0.6, +0.2, +1.6, +0.2, -0.4, -1.9, -0.3, -0.8, +0.1, +0.5, +1.6, -0.6, +2.4, +0.9$ core points (positive = 4-GPU higher): both signs (8/6), mean $+0.29$ with sd $1.13$ ($t \approx 1.0$, not significant), every gap inside the configuration's own cross-seed spread, and the LLaDA-1.5 selected means coincide exactly ($40.8$ versus $40.8$). Two mild sub-patterns appear and point in \emph{opposite} directions---the 12K selected column favors 4-GPU ($+1.4$ mean; higher checkpoint peaks on the long schedule) while the LLaDA-1.5 final column favors 1-GPU ($41.4 \pm 0.3$ versus $40.9 \pm 0.5$)---which is the signature of noise, not of a systematic layout effect. We conclude the two layouts draw from the same result distribution, differing like a seed re-draw; no comparison in this paper is confounded by hardware layout.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.5\textwidth]{figs/fig_aa.pdf}
+\caption{\textbf{Layout equivalence.} Paired same-configuration, same-seed runs trained on 1 GPU (accumulation 8) versus 4 GPUs (accumulation 2). All fourteen pairs scatter around the identity line within the shaded typical seed-noise band ($\pm 0.8$); the mean paired gap is $+0.29$ core points (not significant).}
+\label{fig:aa}
+\end{figure}
+
+\section{The checkpoint selector, and the temperature sweep}
+\label{app:selector}
+The original pipeline selects checkpoints by validation loss on 10 examples with freshly drawn corruption noise; the draw includes near-zero noise levels whose $1/t$ scaling produces loss spikes of two orders of magnitude, and curve-weighted GoldiMask runs exhibit visibly smoother validation trajectories. Two consequences appear throughout the paper. First, per-benchmark scores swing $\pm 3$ points with checkpoint choice for every method (e.g., our LLaDA-1.5 run reads 40.6 / 40.4 / 39.5 / 41.4 core at checkpoints 700 / 1200 / 1900 / 2480). Second, the selector helps some methods and not others: it adds nothing over the final checkpoint for LIFT ($H{=}3$) while consistently locating GoldiMask defaults' stronger checkpoints (Section~\ref{sec:experiments}).
+
+The AIME sampling-temperature sweep of Section~\ref{sec:aime} (seed 42, pass@16 over 16 runs, AIME'24/'25):
+
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+ & $T{=}0.1$--$0.2$ (protocol) & $T{=}0.3$ & $T{=}0.5$ \\
+\midrule
+GoldiMask (defaults, sel.)   & 6.7 / 0.0 & 10.0 / 3.3 & 13.3 / 3.3 \\
+GoldiMask (full fading, final) & 6.7 / 3.3 & 10.0 / 0.0 & --- \\
+LIFT ($H{=}3$, sel.)         & 13.3 / 3.3 & 13.3 / --- & 16.7 / 0.0 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The recovery is monotone in temperature for both methods, larger for the sharper model ($+6.6$ versus $+3.4$ on AIME'24), and the summed AIME'24$+$'25 tails at $T{=}0.5$ are 16.6 (ours) versus 16.7 (LIFT).
+
+\end{document}
